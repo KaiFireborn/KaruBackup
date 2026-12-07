@@ -62,12 +62,27 @@ def fixPath(path):
 
 
 def processJob(title, job):
+    def joinPath(base, subpath, remote_prefix=False):
+        if not subpath:
+            return base
+        if not base or remote_prefix:
+            return base + subpath
+        return base.rstrip("/") + "/" + subpath.lstrip("/")
+
+    def joinEndpoint(base, subpath):
+        remote_prefix = base.endswith(":") and (
+            "/" not in base or base.startswith(":") or "," in base.split("/", 1)[0]
+        )
+        return joinPath(base, subpath, remote_prefix)
+
     def processSource(source_dict):
         source_mountpoint = source_dict["mountpoint"]
         check_source = source_dict["check_if_mounted"]
-        source_dir = source_mountpoint + source_dict["path_from_mountpoint"]
+        source_dir = joinEndpoint(source_mountpoint, source_dict.get("path_from_mountpoint", ""))
 
-        if source_dir[-1] != "/":
+        if not source_dir:
+            warn("source path is empty", abort=True)
+        if not source_dir.endswith("/"):
             source_dir += "/"
 
         excluded = source_dict[
@@ -89,24 +104,14 @@ def processJob(title, job):
     def processRemote(remote_dict, style, job_name, category):
         remote_mountpoint = remote_dict["mountpoint"]
         check_remote = remote_dict["check_if_mounted"]
-        remote_dir = (
-            remote_mountpoint
-            + remote_dict["path_from_mountpoint"]
-            + category
-            + "/"
-            + job_name
-            + "/"
-        )
-        # os.makedirs(remote_dir, exist_ok=True)
+        subpath = remote_dict.get("path_from_mountpoint", "")
+        if not (remote_mountpoint or subpath):
+            warn("destination path is empty", abort=True)
+        suffix = f"{category}/{job_name}/"
+        remote_dir = joinEndpoint(remote_mountpoint, joinPath(subpath, suffix))
         if "~" in remote_dir:
             warn("Don't use ~ instead of /home/username/ in jobs.jsonc!", abort=True)
         return remote_dir, remote_mountpoint, check_remote
-
-    def processPrecommand(precommand):
-        return precommand  # TODO: validate this somehow
-
-    def processPostcommand(postcommand):
-        return postcommand  # TODO: validate this somehow
 
     def processTrigger(trigger):
         # TODO: check what unit kron and stuff use, assuming seconds
@@ -426,9 +431,9 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
     remote_dir, remote_mountpoint, check_remote = processRemote(
         job["remote"], style_data, title, category
     )
-    precommand = processPrecommand(job["precommand"])
+    precommand = job.get("precommand", "")
     maincommand = generateMainCommand(style_data, source_dir, remote_dir)
-    postcommand = processPostcommand(job["postcommand"])
+    postcommand = job.get("postcommand", "")
     manual_only, on_update, interval = processTrigger(job["trigger"])
     generateCopyJob(
         source_dir,

@@ -10,10 +10,8 @@
         "type": "object",
         "required": [
           "source",
-          "precommand",
           "description",
           "style",
-          "postcommand",
           "trigger",
           "remote",
           "category"
@@ -31,7 +29,6 @@
             "type": "object",
             "required": [
               "mountpoint",
-              "path_from_mountpoint",
               "explicit_exclude",
               "check_if_mounted"
             ],
@@ -42,7 +39,8 @@
               },
               "path_from_mountpoint": {
                 "type": "string",
-                "description": "Path to the folder the contents of which are supposed to be backed up starting from the mountpoint specified separately. Must end but not start with `/`"
+                "default": "",
+                "description": "Optional subfolder. Trailing slash is optional. After a remote colon, a leading slash selects an absolute path."
               },
               "check_if_mounted": {
                 "type": "boolean",
@@ -57,7 +55,8 @@
             }
           },
           "precommand": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "style": {
             "type": "object",
@@ -103,7 +102,8 @@
             ]
           },
           "postcommand": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "trigger": {
             "type": "object",
@@ -125,7 +125,6 @@
             "type": "object",
             "required": [
               "mountpoint",
-              "path_from_mountpoint",
               "check_if_mounted"
             ],
             "properties": {
@@ -139,7 +138,8 @@
               },
               "path_from_mountpoint": {
                 "type": "string",
-                "description": "Path after mountpoint, before category and job name."
+                "default": "",
+                "description": "Optional subfolder before category and job name. Trailing slash is optional. After a remote colon, a leading slash selects an absolute path."
               }
             }
           }

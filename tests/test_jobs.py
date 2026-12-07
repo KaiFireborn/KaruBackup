@@ -61,6 +61,102 @@ class JobTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
 
+    def test_job_allows_omitted_hooks_and_subfolders(self):
+        for hook in ("precommand", "postcommand"):
+            del self.job[hook]
+        for side, path in (("source", self.source), ("remote", self.destination.parent.parent)):
+            self.job[side]["mountpoint"] = str(path)
+            del self.job[side]["path_from_mountpoint"]
+        processJob("test-job", self.job)
+        self.assertJobPaths(str(self.source) + "/", str(self.destination) + "/")
+
+    def assertJobPaths(self, source, destination):
+        assignments = [line for line in (self.generated / "copy.sh").read_text().splitlines()
+                       if line.startswith(("SOURCE_DIR=", "DEST_DIR="))]
+        paths = subprocess.check_output(
+            ["bash", "-c", '\n'.join(assignments) + '\nprintf "%s\\n" "$SOURCE_DIR" "$DEST_DIR"'],
+            text=True,
+        ).splitlines()
+        self.assertEqual(paths, [source, destination])
+
+    def test_job_joins_local_subfolders_without_trailing_slashes(self):
+        self.job["source"].update(mountpoint="/mnt/source", path_from_mountpoint="/data/")
+        self.job["remote"].update(mountpoint="/mnt/backup/", path_from_mountpoint="copies")
+        processJob("test-job", self.job)
+        self.assertJobPaths("/mnt/source/data/", "/mnt/backup/copies/test/test-job/")
+
+    def test_job_preserves_remote_absolute_and_relative_paths(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        for subfolder in ("data", "/data"):
+            with self.subTest(subfolder=subfolder):
+                self.job["source"].update(mountpoint="origin:", path_from_mountpoint=subfolder)
+                self.job["remote"].update(mountpoint="backup:", path_from_mountpoint=subfolder)
+                processJob("test-job", self.job)
+                self.assertJobPaths(f"origin:{subfolder}/", f"backup:{subfolder}/test/test-job/")
+
+    def test_job_joins_subfolder_ending_in_colon(self):
+        self.job["remote"].update(mountpoint="/backup/", path_from_mountpoint="copies:")
+        processJob("test-job", self.job)
+        self.assertJobPaths(str(self.source) + "/", "/backup/copies:/test/test-job/")
+
+    def test_job_preserves_relative_path_after_rclone_connection_string(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        base = ":alias,remote=/backup:"
+        self.job["source"].update(mountpoint=base, path_from_mountpoint="copies/")
+        self.job["remote"].update(mountpoint=base, path_from_mountpoint="copies/")
+        processJob("test-job", self.job)
+        self.assertJobPaths(base + "copies/", base + "copies/test/test-job/")
+
+    def test_job_preserves_remote_roots_when_subfolders_are_omitted(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        for side in ("source", "remote"):
+            del self.job[side]["path_from_mountpoint"]
+        for base, destination in (("backup:", "backup:test/test-job/"),
+                                  ("backup:/", "backup:/test/test-job/")):
+            with self.subTest(base=base):
+                self.job["source"]["mountpoint"] = "origin:"
+                self.job["remote"]["mountpoint"] = base
+                processJob("test-job", self.job)
+                self.assertJobPaths("origin:/", destination)
+
+    def test_job_rejects_empty_source_instead_of_copying_root(self):
+        self.job["source"]["mountpoint"] = ""
+        del self.job["source"]["path_from_mountpoint"]
+        with self.assertRaisesRegex(ValueError, "source path is empty"):
+            processJob("test-job", self.job)
+        self.assertFalse((self.generated / "copy.sh").exists())
+
+    def test_job_rejects_empty_destination_instead_of_using_working_directory(self):
+        self.job["remote"]["mountpoint"] = ""
+        del self.job["remote"]["path_from_mountpoint"]
+        with self.assertRaisesRegex(ValueError, "destination path is empty"):
+            processJob("test-job", self.job)
+        self.assertFalse((self.generated / "copy.sh").exists())
+
+    @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
+    def test_missing_destination_mount_cannot_modify_local_fallback(self):
+        mount = self.root / "backup"
+        self.job["remote"].update(mountpoint=str(mount), check_if_mounted=True)
+        del self.job["remote"]["path_from_mountpoint"]
+        self.destination.mkdir(parents=True)
+        fallback = self.destination / "keep"
+        fallback.write_text("untouched")
+        processJob("test-job", self.job)
+        result = self.runOverdue()
+        self.assertIn("destination is not mounted", result.stderr)
+        self.assertEqual(sorted(p.name for p in self.destination.iterdir()), ["keep"])
+        self.assertEqual(fallback.read_text(), "untouched")
+        self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
+        self.assertEqual(self.verifyJob().returncode, 2)
+
+    def test_scheduler_does_not_run_a_job_before_its_interval(self):
+        self.job["style"] = {"mode": "custom", "main_command": "touch ran"}
+        processJob("test-job", self.job)
+        marker = self.generated / "last_executed_on.kf"
+        marker.write_text(str(int((self.root / "bin").stat().st_mtime)))
+        self.assertIn("Not overdue", self.runOverdue().stdout)
+        self.assertFalse((self.root / "ran").exists())
+
     def verifyJob(self):
         return subprocess.run(
             [self.generated / "verify.sh"], capture_output=True, text=True, check=False,
