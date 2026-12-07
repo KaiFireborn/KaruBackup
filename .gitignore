@@ -4,6 +4,8 @@ log.txt
 initial_setup_marker.kf
 jobs.jsonc
 cron_output.log
-manual_scripts/*
-old/*
-old
+manual_scripts/
+old/
+.generation.lock
+.generated-previous/
+__pycache__/

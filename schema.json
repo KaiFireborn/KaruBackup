@@ -10,10 +10,8 @@
         "type": "object",
         "required": [
           "source",
-          "precommand",
           "description",
           "style",
-          "postcommand",
           "trigger",
           "remote",
           "category"
@@ -31,22 +29,22 @@
             "type": "object",
             "required": [
               "mountpoint",
-              "path_from_mountpoint",
               "explicit_exclude",
               "check_if_mounted"
             ],
             "properties": {
               "mountpoint": {
                 "type": "string",
-                "description": "Absolute source path to the mountpoint, use `/` for root. Must not contain tilde (~); must start and end with `/`"
+                "description": "Local mount path or remote prefix. Use / for root. No tilde."
               },
               "path_from_mountpoint": {
                 "type": "string",
-                "description": "Path to the folder the contents of which are supposed to be backed up starting from the mountpoint specified separately. Must end but not start with `/`"
+                "default": "",
+                "description": "Optional subfolder. Trailing slash is optional. After a remote colon, a leading slash selects an absolute path."
               },
               "check_if_mounted": {
                 "type": "boolean",
-                "description": "if true and the mount dir isn't a mountpoint, aborts job. Set to false if the path is on the / drive or an RSYNC remote!"
+                "description": "Check a local mount before copying. Set false for remote endpoints."
               },
               "explicit_exclude": {
                 "type": "array",
@@ -57,7 +55,8 @@
             }
           },
           "precommand": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "style": {
             "type": "object",
@@ -68,15 +67,25 @@
                 "enum": [
                   "custom",
                   "rsync_basic",
+                  "rsync_remote",
                   "rclone_basic",
-                  "restic_basic",
-                  "encrypted"
+                  "rclone_remote",
+                  "restic_basic"
                 ],
-                "description": "Choose `rclone_basic` if backing up to or from rclone remote; Choose `rsync_basic` (simple) or `restic_basic` (incremental) for backups on the same filesystem or to attached disks; Choose `restic_basic`."
+                "description": "rsync_basic for local copies, rsync_remote for SSH, either rclone mode for rclone remotes, restic_basic for snapshots."
               },
               "main_command": {
                 "type": "string",
                 "description": "Custom command formatting template string."
+              },
+              "insecure_no_password": {
+                "type": "boolean",
+                "description": "Use an empty restic password. Only for separately protected storage."
+              },
+              "password_file": {
+                "type": "string",
+                "pattern": "^/",
+                "description": "Absolute path to a separate restic password file."
               }
             },
             "if": {
@@ -88,22 +97,22 @@
             },
             "then": {
               "required": ["main_command"]
-            }
-          },
-
-        "if": {
-              "properties": {
-                "mode": {
-                  "const": "encrypted"
+            },
+            "allOf": [
+              {
+                "if": {"properties": {"mode": {"const": "restic_basic"}}},
+                "then": {
+                  "oneOf": [
+                    {"required": ["password_file"], "properties": {"insecure_no_password": {"const": false}}},
+                    {"required": ["insecure_no_password"], "properties": {"insecure_no_password": {"const": true}}, "not": {"required": ["password_file"]}}
+                  ]
                 }
               }
-            },
-            "then": {
-              "required": ["passphrase"]
-            }
+            ]
           },
           "postcommand": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "trigger": {
             "type": "object",
@@ -116,28 +125,31 @@
               },
               "every_n_units": {
                 "type": "integer",
-                "minimum": -1,
-                "description": "Interval frequency. -1 means manual_only, 0 means on_update."
+                "anyOf": [{"const": -1}, {"minimum": 1}],
+                "description": "Positive interval, or -1 for manual jobs."
               }
             }
           },
           "remote": {
+            "type": "object",
             "required": [
               "mountpoint",
-              "path_from_mountpoint",
               "check_if_mounted"
             ],
-            "mountpoint": {
-              "type": "string",
-              "description": "Absolute path to mountpoint, must start and end with /, no ~ allowed."
-            },
-            "check_if_mounted": {
-              "type": "boolean",
-              "description": "if true and the mount dir isn't a mountpoint, aborts job. Set to false if the path is on the / drive or an RSYNC remote!"
-            },
-            "path_from_mountpoint": {
-              "type": "string",
-              "description": "Relative path of folder to back up to starting at specified mountpoint. Must end but not start with /"
+            "properties": {
+              "mountpoint": {
+                "type": "string",
+                "description": "Local mount path or remote prefix. For restic use an absolute path, sftp:host:/ or rclone:remote:/. No tilde."
+              },
+              "check_if_mounted": {
+                "type": "boolean",
+                "description": "Check a local mount before copying. Set false for remote endpoints."
+              },
+              "path_from_mountpoint": {
+                "type": "string",
+                "default": "",
+                "description": "Optional subfolder before category and job name. Trailing slash is optional. After a remote colon, a leading slash selects an absolute path."
+              }
             }
           }
         }
