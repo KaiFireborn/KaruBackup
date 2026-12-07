@@ -14,8 +14,8 @@ from backup_log import terminal_text
 JOB_DIR = Path('generated')
 COLORS = {'Running': 36, 'Due': 33, 'Retry later': 31, 'Scheduled': 32, 'Manual': 35, 'Unavailable': 31}
 STALE_AFTER = 15
-KINDS = {'restic_basic': 'restic', 'rsync_basic': 'mirror · rsync', 'rsync_remote': 'mirror · rsync',
-         'rclone_basic': 'mirror · rclone', 'rclone_remote': 'mirror · rclone', 'custom': 'custom'}
+KINDS = {'restic_basic': 'restic', 'rsync_basic': 'naive rsync', 'rsync_remote': 'naive rsync',
+         'rclone_basic': 'naive rclone', 'rclone_remote': 'naive rclone', 'custom': 'custom'}
 
 
 def color(text, code):
@@ -102,9 +102,12 @@ def fit_line(text, width):
     return text
 
 
+def text_width(text):
+    return sum(0 if combining(char) else 2 if east_asian_width(char) in ('W', 'F') else 1 for char in text)
+
+
 def pad_column(text, width):
-    cells = sum(0 if combining(char) else 2 if east_asian_width(char) in ('W', 'F') else 1 for char in text)
-    return text + ' ' * max(0, width - cells)
+    return text + ' ' * max(0, width - text_width(text))
 
 
 def elapsed(seconds):
@@ -141,6 +144,18 @@ def running_progress(folder, now):
 
 def running_detail(folder, now):
     return running_progress(folder, now)[0]
+
+
+def short_destination(folder, target):
+    try:
+        base = (folder / 'destination_base.kf').read_text().rstrip('/')
+    except OSError:
+        base = ''
+    if base.startswith('/'):
+        return Path(base).name or '/'
+    if base:
+        return base.removeprefix('rclone:').removeprefix('sftp:').split(':', 1)[0] or base
+    return target.split(':', 1)[0] if ':' in target and not target.startswith('/') else target.rstrip('/') or '/'
 
 
 def collect_status(jobs_dir):
@@ -180,11 +195,14 @@ def collect_status(jobs_dir):
         else:
             state = 'Retry later' if attempt > success else 'Scheduled'
             detail += ' · next ' + datetime.fromtimestamp(due).strftime('%b %d %H:%M')
-        job.update(destination=terminal_text(target), state=state, detail=detail)
-    return {'updated': now, 'jobs': sorted(jobs, key=lambda job: list(COLORS).index(job['state']))}
+        job.update(destination=terminal_text(target), target=terminal_text(short_destination(folder, target)),
+                   state=state, detail=detail, due=due if state in ('Due', 'Scheduled', 'Retry later') else None)
+    order = {state: index for index, state in enumerate(COLORS)}
+    jobs.sort(key=lambda job: (order[job['state']], job.get('due') or 0, job['name'].casefold()))
+    return {'updated': now, 'jobs': jobs}
 
 
-def show_status(watch=False, jobs_dir=None):
+def show_status(watch=False, jobs_dir=None, full=False):
     report = collect_status(JOB_DIR if jobs_dir is None else jobs_dir)
     groups = {state: [] for state in COLORS}
     for job in report['jobs']:
@@ -194,18 +212,21 @@ def show_status(watch=False, jobs_dir=None):
     terminal = sys.stdout.isatty()
     columns, rows = shutil.get_terminal_size()
     lines: list[list[tuple[str, str | int]]] = [[('KaruBackup · updated ' + clock, '1;36')]]
-    name_width = min(30, max(8, columns // 3)) if terminal else max(
-        (sum(0 if combining(char) else 2 if east_asian_width(char) in ('W', 'F') else 1 for char in job['name'])
-         for job in report['jobs']), default=3
-    )
-    kind_width = max(len(kind) + 2 for kind in KINDS.values())
-    progress_width = 17 if not terminal or columns >= 80 else 4
-    compact = terminal and rows < 2 + sum(1 + 2 * len(jobs) for jobs in groups.values() if jobs)
+    name_width = max(3, max((text_width(job['name']) for job in report['jobs']), default=0))
+    if terminal:
+        name_width = min(name_width, max(8, columns // 3))
+    kind_width = max(len(kind) for kind in KINDS.values())
+    target_width = max(11, max((text_width(job.get('target', '')) for job in report['jobs']), default=0))
+    if terminal:
+        target_width = min(16, target_width)
+    progress_width = 15 if not terminal or columns >= 100 else 4
+    show_target = not terminal or columns >= 75
     if not any(groups.values()):
         lines.append([('no generated jobs', 2)])
     else:
+        target_header = pad_column('Destination', target_width) + '  ' if show_target else ''
         lines.append([('  ' + pad_column('Job', name_width) + '  ' + pad_column('Kind', kind_width)
-                       + '  ' + pad_column('Progress' if progress_width > 4 else '%', progress_width) + '  Details', 2)])
+                       + '  ' + target_header + pad_column('Progress' if progress_width > 4 else '%', progress_width) + '  Details', 2)])
     for state, jobs in groups.items():
         if jobs:
             title = f'{state} ({len(jobs)})'
@@ -216,17 +237,21 @@ def show_status(watch=False, jobs_dir=None):
                 progress = ''
                 if percent is not None and progress_width > 4:
                     filled = percent // 10
-                    progress = f"[{'━' * filled}{'─' * (10 - filled)}] {percent:3}%"
+                    progress = f"{'━' * filled}{'─' * (10 - filled)} {percent:3}%"
                 elif percent is not None:
                     progress = f'{percent:3}%'
                 if terminal:
                     name = fit_line(name, name_width + 1)
+                destination = job.get('target', '')
+                if terminal:
+                    destination = fit_line(destination, target_width + 1)
                 lines.append([('  ' + pad_column(name, name_width) + '  ', 0),
-                              (pad_column(f"[{job['kind']}]", kind_width) + '  ', 2),
+                              (pad_column(job['kind'], kind_width) + '  ', 2),
+                              (pad_column(destination, target_width) + '  ' if show_target else '', 0),
                               (pad_column(progress, progress_width), 36 if progress else 0),
                               ('  ' + detail, 0)])
-                if target and not compact:
-                    lines.append([('    ↳ ' + target, 2)])
+                if full and target:
+                    lines.append([('    ' + target, 2)])
     if terminal and watch and len(lines) >= rows:
         limit = max(1, rows - 2)
         lines = lines[:limit] + [[(f'+ {len(lines) - limit} more lines · enlarge terminal', 2)]] if rows > 2 else lines[:1]
@@ -252,6 +277,7 @@ if __name__ == '__main__':
     mode.add_argument('--watch', action='store_true', help='refresh every two seconds')
     mode.add_argument('--json', action='store_true', help='print one machine-readable status snapshot')
     parser.add_argument('--jobs-dir', type=Path, default=JOB_DIR, help='directory containing generated jobs')
+    parser.add_argument('--full', action='store_true', help='include full destination paths')
     args = parser.parse_args()
     try:
         while True:
@@ -260,7 +286,7 @@ if __name__ == '__main__':
             if args.json:
                 print(json.dumps(collect_status(args.jobs_dir)))
             else:
-                show_status(watch=args.watch, jobs_dir=args.jobs_dir)
+                show_status(watch=args.watch, jobs_dir=args.jobs_dir, full=args.full)
             sys.stdout.flush()
             if not args.watch:
                 break

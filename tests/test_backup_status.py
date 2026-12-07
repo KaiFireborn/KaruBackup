@@ -17,8 +17,8 @@ status = importlib.import_module('backup_status')
 
 class StatusTests(unittest.TestCase):
     def test_job_columns_align_and_only_running_progress_is_colored(self):
-        jobs = [{'name': '日本語', 'kind': 'restic', 'state': 'Running', 'percent': 50, 'detail': 'first detail', 'destination': ''},
-                {'name': 'mirror', 'kind': 'mirror · rsync', 'state': 'Due', 'percent': None, 'detail': 'second detail', 'destination': ''}]
+        jobs = [{'name': '日本語', 'kind': 'restic', 'state': 'Running', 'percent': 50, 'detail': 'first detail', 'destination': '/backup/', 'target': 'Expansion'},
+                {'name': 'plain_copy', 'kind': 'naive rsync', 'state': 'Due', 'percent': None, 'detail': 'second detail', 'destination': ''}]
         with (patch.object(status, 'collect_status', return_value={'updated': 0, 'jobs': jobs}),
               patch.object(status.shutil, 'get_terminal_size', return_value=os.terminal_size((120, 24))),
               patch.object(status, 'color', side_effect=lambda text, code: f'<{code}>{text}</>' if code else text),
@@ -27,7 +27,9 @@ class StatusTests(unittest.TestCase):
         rendered = out.getvalue().splitlines()
         first, second = [line for line in rendered if ' detail' in line]
         self.assertTrue(first.startswith('  日本語'))
-        self.assertIn('<36>[', first)
+        self.assertIn('<36>━━━━━', first)
+        self.assertIn('Expansion', first)
+        self.assertNotIn('[restic]', first)
         import re
         from unicodedata import east_asian_width
 
@@ -40,8 +42,7 @@ class StatusTests(unittest.TestCase):
     def test_reports_backup_kind_in_json_and_terminal(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for mode, kind in [('restic_basic', 'restic'), ('rsync_remote', 'mirror · rsync'),
-                               ('rclone_basic', 'mirror · rclone'), ('custom', 'custom')]:
+            for mode in ('restic_basic', 'rsync_remote', 'rclone_basic', 'custom'):
                 folder = root / mode
                 folder.mkdir()
                 for name, text in {'copy.sh': f'#!/bin/bash\n# {mode}\n', 'destination.kf': '/backup/',
@@ -49,9 +50,22 @@ class StatusTests(unittest.TestCase):
                     (folder / name).write_text(text)
             command = [sys.executable, Path(__file__).resolve().parents[1] / 'src/backup_status.py', '--jobs-dir', tmp]
             report = json.loads(subprocess.check_output([*command, '--json'], text=True))
-            self.assertEqual({job['kind'] for job in report['jobs']}, {'restic', 'mirror · rsync', 'mirror · rclone', 'custom'})
+            self.assertEqual({job['kind'] for job in report['jobs']}, {'restic', 'naive rsync', 'naive rclone', 'custom'})
             self.assertTrue(all(job['percent'] is None and job['eta'] is None for job in report['jobs']))
-            self.assertIn('[restic]', subprocess.check_output(command, text=True))
+            table = subprocess.check_output(command, text=True)
+            self.assertIn('Destination', table)
+            self.assertIn(' restic', table)
+
+    def test_scheduled_jobs_are_listed_by_next_run(self):
+        with TemporaryDirectory() as tmp, patch.object(status.time, 'time', return_value=5000):
+            root = Path(tmp)
+            for name, last_success in [('a_later', '4000'), ('z_sooner', '3000')]:
+                folder = root / name
+                folder.mkdir()
+                for file, text in {'copy.sh': '', 'destination.kf': '/backup/',
+                                   'exec_every_n_sec.kf': '3600', 'last_executed_on.kf': last_success}.items():
+                    (folder / file).write_text(text)
+            self.assertEqual([job['name'] for job in status.collect_status(root)['jobs']], ['z_sooner', 'a_later'])
 
     def test_lock_probe_does_not_take_an_idle_job_lock(self):
         with TemporaryDirectory() as tmp:
