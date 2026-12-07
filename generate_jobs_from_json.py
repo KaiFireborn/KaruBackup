@@ -152,22 +152,73 @@ def processJob(title, job):
     def resticCommand(style, remote_dir):
         return f'restic -r {fixPath(remote_dir)} -p {fixPath(style["password_file"])}'
 
-    def generateVerificationFiles(source_dir, remote_dir, job_name, style, remote_mountpoint, check_remote):
+    def generateVerificationFiles(
+        source_dir, source_mountpoint, check_source,
+        remote_dir, remote_mountpoint, check_remote, style,
+    ):
+        job_name = title
         generated_folder = f"./generated/{job_name}/"
         os.makedirs(generated_folder, exist_ok=True)
 
         if style["mode"] == "restic_basic":
             script = f"""#!/bin/bash
 DEST_MOUNT={fixPath(remote_mountpoint)}
-{generateMountpointChecks(False, check_remote)}
-{resticCommand(style, remote_dir)} check
+{generateMountpointChecks(False, check_remote, 2)}
+case "$#:$1" in
+    0:|1:--read-data) ;;
+    *) echo "usage: $0 [--read-data]" >&2; exit 2 ;;
+esac
+{resticCommand(style, remote_dir)} --no-lock check "$@" || exit 2
 """
         else:
+            mode = style["mode"]
+            if mode in ("rsync_basic", "rsync_remote"):
+                remote_options = " -s" if mode == "rsync_remote" else ""
+                check_command = f'''if [[ "${{DEST_DIR%%/*}}" == *:* ]]; then
+    rsync{remote_options} --list-only -- "$DEST_DIR" >/dev/null || exit 2
+elif [[ ! -d "$DEST_DIR" ]]; then
+    echo "destination directory not found: $DEST_DIR" >&2
+    exit 2
+fi
+if ! changes=$(rsync -anci{remote_options} --delete --out-format='%i %n%L' \\
+    --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" \\
+    -- "$SOURCE_DIR" "$DEST_DIR"); then
+    echo "rsync check failed" >&2
+    exit 2
+fi
+if [[ -n "$changes" ]]; then
+    printf '%s\\n' "$changes"
+    exit 1
+fi
+echo "mirror matches"'''
+            elif mode in ("rclone_basic", "rclone_remote"):
+                check_command = '''for endpoint in "$SOURCE_DIR" "$DEST_DIR"; do
+    rclone lsjson --stat --links -- "$endpoint" >/dev/null || exit 2
+done
+log=$(mktemp) || exit 2
+trap 'rm -f -- "$log"' EXIT
+if changes=$(rclone check --download --links --log-level NOTICE --log-format '' --combined - \\
+    --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" \\
+    -- "$SOURCE_DIR" "$DEST_DIR" 2>"$log"); then
+    echo "mirror matches"
+    exit 0
+fi
+cat "$log" >&2
+printf '%s\\n' "$changes" | grep -E '^[+*-] ' || true
+if ! grep -q '^! ' <<< "$changes" && grep -Eq '^NOTICE: Failed to check: [0-9]+ differences found$' "$log"; then
+    exit 1
+fi
+exit 2'''
+            else:
+                check_command = 'echo "no check for custom jobs" >&2; exit 2'
             with open("templates/verify.sh", "r") as infile:
                 script = infile.read().format(
                     source_dir=fixPath(source_dir),
                     remote_dir=fixPath(remote_dir),
-                    job_name=job_name,
+                    source_mountpoint=fixPath(source_mountpoint),
+                    remote_mountpoint=fixPath(remote_mountpoint),
+                    mount_checks=generateMountpointChecks(check_source, check_remote, 2),
+                    check_command=check_command,
                 )
 
         verification_script_name = "verify.sh"
@@ -281,17 +332,16 @@ export DISPLAY=:0
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus
         """
 
-    def generateMountpointChecks(check_source, check_dest):
+    def generateMountpointChecks(check_source, check_dest, status=1):
         result = ""
         template = """if ! mountpoint -q "${type_uc}_MOUNT"; then
-    echo "CRITICAL ERROR: {type_lc} '${type_uc}_MOUNT' is not mounted!"
-    echo "Aborting backup as not to flood the internal drive instead."
-    exit 1
+    echo "{type_lc} is not mounted: ${type_uc}_MOUNT" >&2
+    exit {status}
 fi\n"""
         if check_source:
-            result += template.format(type_lc="source", type_uc="SOURCE")
+            result += template.format(type_lc="source", type_uc="SOURCE", status=status)
         if check_dest:
-            result += template.format(type_lc="dest", type_uc="DEST")
+            result += template.format(type_lc="destination", type_uc="DEST", status=status)
         return result
 
     def generateCopyJob(
@@ -396,7 +446,10 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
         style_data,
     )
     generateTimerHelperFiles(title, manual_only, on_update, interval)
-    generateVerificationFiles(source_dir, remote_dir, title, style_data, remote_mountpoint, check_remote)
+    generateVerificationFiles(
+        source_dir, source_mountpoint, check_source,
+        remote_dir, remote_mountpoint, check_remote, style_data,
+    )
 
 
 def clearGeneratedFolder():

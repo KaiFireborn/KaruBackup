@@ -61,6 +61,81 @@ class JobTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
 
+    def verifyJob(self):
+        return subprocess.run(
+            [self.generated / "verify.sh"], capture_output=True, text=True, check=False,
+        )
+
+    @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
+    def test_rsync_verify_checks_content_and_leaves_destination_alone(self):
+        (self.source / ".karubackup_ignore.txt").write_text("inferred\n")
+        (self.source / "inferred").touch()
+        (self.source / ".backup_write_test").write_text("keep this")
+        processJob("test-job", self.job)
+        self.runOverdue()
+        result = self.verifyJob()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual((self.destination / ".backup_write_test").read_text(), "keep this")
+        note = self.destination / "notes"
+        stat = note.stat()
+        note.write_text("different")
+        os.utime(note, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        (self.destination / "extra").touch()
+        result = self.verifyJob()
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("notes", result.stdout)
+        self.assertIn("extra", result.stdout)
+        self.assertTrue((self.destination / "extra").exists())
+
+    def test_verify_reports_a_failed_tool_as_error(self):
+        rsync = self.root / "bin" / "rsync"
+        rsync.write_text("#!/bin/sh\necho 'connection refused' >&2\nexit 12\n")
+        rsync.chmod(0o700)
+        self.destination.mkdir(parents=True)
+        processJob("test-job", self.job)
+        result = self.verifyJob()
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("connection refused", result.stderr)
+
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_rclone_verify_checks_remote_files(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        self.job["remote"]["mountpoint"] = "verifydest:/"
+        (self.source / "link").symlink_to("notes")
+        with patch.dict(os.environ, {"RCLONE_CONFIG_VERIFYDEST_TYPE": "local", "RCLONE_LOG_LEVEL": "ERROR"}):
+            processJob("test-job", self.job)
+            self.runOverdue()
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            (self.destination / "notes").unlink()
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+            self.assertIn("notes", result.stdout)
+            shutil.rmtree(self.destination)
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_rclone_verify_reads_encrypted_files(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        self.job["remote"]["mountpoint"] = "verifycrypt:"
+        self.job["remote"]["path_from_mountpoint"] = "copies/"
+        env = {
+            "RCLONE_CONFIG_VERIFYCRYPT_TYPE": "crypt",
+            "RCLONE_CONFIG_VERIFYCRYPT_REMOTE": str(self.root / "encrypted"),
+            "RCLONE_CONFIG_VERIFYCRYPT_PASSWORD": subprocess.check_output(
+                ["rclone", "obscure", "test-only"], text=True,
+            ).strip(),
+        }
+        with patch.dict(os.environ, env):
+            processJob("test-job", self.job)
+            self.runOverdue()
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            (self.source / "notes").write_text("different")
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+
     @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
     def test_rsync_copies_with_spaces_and_ignores_notification_failure(self):
         processJob("test-job", self.job)
@@ -147,6 +222,8 @@ class JobTests(unittest.TestCase):
         with patch.dict(os.environ, {"RSYNC_RSH": '"' + str(ssh) + '"'}):
             processJob("test-job", self.job)
             self.runOverdue()
+            result = self.verifyJob()
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual((self.destination / "notes").read_text(), "backup me")
         self.assertFalse((self.destination / "skip").exists())
 
@@ -192,7 +269,12 @@ class JobTests(unittest.TestCase):
         subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
         snapshots = subprocess.check_output([*restic, "snapshots", "--json"])
         self.assertEqual(len(json.loads(snapshots)), 2)
-        subprocess.run([self.generated / "verify.sh"], capture_output=True, check=True)
+        locks = self.destination / "locks"
+        locks.chmod(0o500)
+        try:
+            subprocess.run([self.generated / "verify.sh", "--read-data"], capture_output=True, check=True)
+        finally:
+            locks.chmod(0o700)
 
         target = self.root / "restore"
         subprocess.run([*restic, "restore", first["id"], "--target", target], capture_output=True, check=True)

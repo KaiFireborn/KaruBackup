@@ -24,4 +24,10 @@ Use an absolute source path, including for mounted drives. For data on another m
 
 Initialize once with `restic -r REPO -p PASSWORD_FILE init`. For removable drives, check the mount first. Generate the scripts and run `generated/JOB/copy.sh` to take a snapshot. KaruBackup doesn't initialize repositories or delete snapshots on its own. Restic uses its own exclude pattern rules.
 
-Run `generated/JOB/verify.sh` for a repository check. List versions with `restic -r REPO -p PASSWORD_FILE snapshots` and restore a chosen version with `restic -r REPO -p PASSWORD_FILE restore SNAPSHOT_ID --target EMPTY_FOLDER`.
+List versions with `restic -r REPO -p PASSWORD_FILE snapshots` and restore a chosen version with `restic -r REPO -p PASSWORD_FILE restore SNAPSHOT_ID --target EMPTY_FOLDER`.
+
+## checking backups
+
+Run `generated/JOB/verify.sh` after any required drives are mounted. It doesn't run job hooks or update the backup. For rsync and rclone it uses the copy's excludes and reports missing, extra or changed files. Rclone reads both sides, so checking a remote can use as much bandwidth as downloading the backup.
+
+For restic it checks the repository, not the current source. It doesn't lock the repository, so run it when no backup or maintenance is running. Add `--read-data` to read and verify all stored data. Exit codes: `0` passed, `1` mirror differs, `2` the check failed or is unavailable. Custom jobs have no built-in check.
