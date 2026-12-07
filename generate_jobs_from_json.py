@@ -149,16 +149,26 @@ def processJob(title, job):
     def processDescription(description, category):
         return description + " " + category
 
-    def generateVerificationFiles(source_dir, remote_dir, job_name):
+    def resticCommand(style, remote_dir):
+        return f'restic -r {fixPath(remote_dir)} -p {fixPath(style["password_file"])}'
+
+    def generateVerificationFiles(source_dir, remote_dir, job_name, style, remote_mountpoint, check_remote):
         generated_folder = f"./generated/{job_name}/"
         os.makedirs(generated_folder, exist_ok=True)
 
-        with open("templates/verify.sh", "r") as infile:
-            script = infile.read().format(
-                source_dir=fixPath(source_dir),
-                remote_dir=fixPath(remote_dir),
-                job_name=job_name,
-            )
+        if style["mode"] == "restic_basic":
+            script = f"""#!/bin/bash
+DEST_MOUNT={fixPath(remote_mountpoint)}
+{generateMountpointChecks(False, check_remote)}
+{resticCommand(style, remote_dir)} check
+"""
+        else:
+            with open("templates/verify.sh", "r") as infile:
+                script = infile.read().format(
+                    source_dir=fixPath(source_dir),
+                    remote_dir=fixPath(remote_dir),
+                    job_name=job_name,
+                )
 
         verification_script_name = "verify.sh"
         writeTextToFile(generated_folder + verification_script_name, script)
@@ -208,7 +218,36 @@ rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCL
         elif style_data["mode"] in ("rclone_basic", "rclone_remote"):
             return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links -P --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level WARNING"""
         elif style_data["mode"] == "restic_basic":
-            raise NotImplementedError  # TODO
+            if not source_dir.startswith("/"):
+                warn("restic_basic needs an absolute local source path", abort=True)
+            password_file = style_data.get("password_file")
+            if not isinstance(password_file, str) or not os.path.isabs(password_file):
+                warn("restic_basic needs an absolute password_file path", abort=True)
+            source_path = os.path.realpath(source_dir)
+            if os.path.commonpath([source_path, os.path.realpath(password_file)]) == source_path:
+                warn("restic password file must be outside the source", abort=True)
+            if not remote_dir.startswith(("/", "sftp:", "rclone:")):
+                warn("restic_basic needs an absolute repository path, sftp: or rclone:", abort=True)
+            if remote_dir.startswith("/") and os.path.commonpath(
+                [source_path, os.path.realpath(remote_dir)]
+            ) == source_path:
+                warn("restic repository must be outside the source", abort=True)
+            return f"""SOURCE_DIR=$(realpath -e -- "$SOURCE_DIR")
+PASSWORD_FILE=$(realpath -e -- {fixPath(password_file)})
+if [[ "$PASSWORD_FILE" == "${{SOURCE_DIR%/}}/"* ]]; then
+    echo "restic password file must be outside the source" >&2
+    exit 1
+fi
+if [[ "$DEST_DIR" == /* ]]; then
+    DEST_DIR=$(realpath -m -- "$DEST_DIR")
+    if [[ "$DEST_DIR" == "$SOURCE_DIR" || "$DEST_DIR" == "${{SOURCE_DIR%/}}/"* ]]; then
+        echo "restic repository must be outside the source" >&2
+        exit 1
+    fi
+fi
+restic -r "$DEST_DIR" -p "$PASSWORD_FILE" backup \\
+    --exclude-file "$EXCLUDE_FILE" --exclude-file "$EXCLUDE_FILE_INFERRED" -- "$SOURCE_DIR"
+"""
         elif (
             style_data["mode"] == "custom"
         ):  # FIXME: this behavior not really needed anymore
@@ -357,7 +396,7 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
         style_data,
     )
     generateTimerHelperFiles(title, manual_only, on_update, interval)
-    generateVerificationFiles(source_dir, remote_dir, title)
+    generateVerificationFiles(source_dir, remote_dir, title, style_data, remote_mountpoint, check_remote)
 
 
 def clearGeneratedFolder():

@@ -73,11 +73,16 @@
                   "rclone_remote",
                   "restic_basic"
                 ],
-                "description": "Use rsync_basic for local paths, rsync_remote for one SSH endpoint, and either rclone mode for configured rclone remotes. restic_basic is reserved."
+                "description": "rsync_basic for local copies, rsync_remote for SSH, either rclone mode for rclone remotes, restic_basic for snapshots."
               },
               "main_command": {
                 "type": "string",
                 "description": "Custom command formatting template string."
+              },
+              "password_file": {
+                "type": "string",
+                "pattern": "^/",
+                "description": "Absolute path to a separate restic password file."
               }
             },
             "if": {
@@ -89,7 +94,13 @@
             },
             "then": {
               "required": ["main_command"]
-            }
+            },
+            "allOf": [
+              {
+                "if": {"properties": {"mode": {"const": "restic_basic"}}},
+                "then": {"required": ["password_file"]}
+              }
+            ]
           },
           "postcommand": {
             "type": "string"
@@ -120,7 +131,7 @@
             "properties": {
               "mountpoint": {
                 "type": "string",
-                "description": "Local mount path or remote prefix. No tilde."
+                "description": "Local mount path or remote prefix. For restic use an absolute path, sftp:host:/ or rclone:remote:/. No tilde."
               },
               "check_if_mounted": {
                 "type": "boolean",

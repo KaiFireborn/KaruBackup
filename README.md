@@ -15,3 +15,13 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 - `run_overdue_backups.py` - checks every job in `generated`, and runs it if it's overdue according to the jobs config. 
 - `initial_setup.sh` - RUN THIS FILE FIRST (only needed once). Sets up a cron job that triggers the above script every 10 minutes (you can alter the interval, but it should't be shorter than your job intervals - otherwise the jobs won't be on time)
 - `./start_generate.sh` - runs `./generate_jobs_from_json.py` and `./initial_setup.sh` if not run before.
+
+## restic
+
+Install `restic` and add a separate job with `"style": {"mode": "restic_basic", "password_file": "/path/to/password-file"}`. Keep the password in that file, not in `jobs.jsonc`. Give the file mode `600` and keep it outside the source. Keep a separate copy of the password: without it you can't restore.
+
+Use an absolute source path, including for mounted drives. For data on another machine, mount it first or run the job on that machine. The repository path is `remote.mountpoint + remote.path_from_mountpoint + category + "/" + job_name + "/"`, just like copy destinations. Use a separate directory from any mirror, and keep it outside the source. For remote repositories use a prefix such as `sftp:backup-host:/` or `rclone:backup-remote:/` and set `remote.check_if_mounted` to `false`. Set up SSH or rclone so it works without prompting.
+
+Initialize once with `restic -r REPO -p PASSWORD_FILE init`. For removable drives, check the mount first. Generate the scripts and run `generated/JOB/copy.sh` to take a snapshot. KaruBackup doesn't initialize repositories or delete snapshots on its own. Restic uses its own exclude pattern rules.
+
+Run `generated/JOB/verify.sh` for a repository check. List versions with `restic -r REPO -p PASSWORD_FILE snapshots` and restore a chosen version with `restic -r REPO -p PASSWORD_FILE restore SNAPSHOT_ID --target EMPTY_FOLDER`.

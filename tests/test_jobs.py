@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -164,6 +165,110 @@ class JobTests(unittest.TestCase):
         processJob("test-job", self.job)
         self.runOverdue()
         self.assertFalse((self.root / "missing").exists())
+
+    def resticJob(self, prefix="/"):
+        password_file = self.root / "test password"
+        password_file.touch(mode=0o600)
+        password_file.write_text("test-only")
+        self.job["style"] = {"mode": "restic_basic", "password_file": str(password_file)}
+        self.job["remote"]["mountpoint"] = prefix
+        return ["restic", "--no-cache", "-r", prefix + str(self.destination).lstrip("/"), "-p", str(password_file)]
+
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_restores_an_older_snapshot(self):
+        restic = self.resticJob()
+        self.job["trigger"]["every_n_units"] = -1
+        (self.source / ".karubackup_ignore.txt").write_text("inferred\n")
+        (self.source / "inferred").touch()
+        processJob("test-job", self.job)
+        subprocess.run([*restic, "init"], capture_output=True, check=True)
+        self.runOverdue()
+        self.assertEqual(json.loads(subprocess.check_output([*restic, "snapshots", "--json"])), [])
+
+        subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
+        snapshots = subprocess.check_output([*restic, "snapshots", "--json"])
+        [first] = json.loads(snapshots)
+        (self.source / "notes").write_text("new content")
+        subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
+        snapshots = subprocess.check_output([*restic, "snapshots", "--json"])
+        self.assertEqual(len(json.loads(snapshots)), 2)
+        subprocess.run([self.generated / "verify.sh"], capture_output=True, check=True)
+
+        target = self.root / "restore"
+        subprocess.run([*restic, "restore", first["id"], "--target", target], capture_output=True, check=True)
+        old_source = target / self.source.relative_to("/")
+        self.assertEqual((old_source / "notes").read_text(), "backup me")
+        self.assertFalse((old_source / "skip").exists())
+        self.assertFalse((old_source / "inferred").exists())
+
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_missing_repository_stays_overdue(self):
+        self.resticJob()
+        processJob("test-job", self.job)
+        self.runOverdue()
+        self.assertFalse(self.destination.exists())
+        self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
+
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_follows_the_source_link(self):
+        restic = self.resticJob()
+        link = self.root / "source link"
+        link.symlink_to(self.source, target_is_directory=True)
+        self.job["source"]["path_from_mountpoint"] = str(link).lstrip("/")
+        self.checkResticRemote(restic)
+
+    def test_restic_rechecks_password_link_after_precommand(self):
+        self.resticJob()
+        password_file = Path(self.job["style"]["password_file"])
+        password_file.unlink()
+        (self.source / "notes").rename(self.source / "password")
+        self.job["precommand"] = f'ln -s "{self.source / "password"}" "{password_file}"'
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("password file must be outside", result.stderr)
+
+    def test_restic_rechecks_repository_link_after_precommand(self):
+        self.resticJob()
+        self.destination.parent.mkdir(parents=True)
+        self.job["precommand"] = f'ln -s "{self.source}" "{self.destination}"'
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("repository must be outside", result.stderr)
+
+    def test_restic_rejects_password_file_inside_source(self):
+        self.job["style"] = {
+            "mode": "restic_basic", "password_file": str(self.source / "password"),
+        }
+        with self.assertRaisesRegex(ValueError, "password file must be outside"):
+            processJob("test-job", self.job)
+
+    @unittest.skipUnless(shutil.which("restic") and shutil.which("rclone"), "requires restic and rclone")
+    def test_restic_writes_to_rclone_repository(self):
+        restic = self.resticJob("rclone:testrepo:/")
+        with patch.dict(os.environ, {"RCLONE_CONFIG_TESTREPO_TYPE": "local"}):
+            self.checkResticRemote(restic)
+
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_writes_to_sftp_repository(self):
+        server = next((path for path in ("/usr/lib/ssh/sftp-server", "/usr/lib/openssh/sftp-server") if os.path.isfile(path)), None)
+        if server is None:
+            self.skipTest("requires sftp-server")
+        ssh = self.root / "bin" / "ssh"
+        ssh.write_text(f'#!/bin/sh\n[ "$1" = testhost ] || exit 1\nexec {server}\n')
+        ssh.chmod(0o700)
+        self.checkResticRemote(self.resticJob("sftp:testhost:/"))
+
+    def checkResticRemote(self, restic):
+        processJob("test-job", self.job)
+        subprocess.run([*restic, "init"], capture_output=True, check=True)
+        self.runOverdue()
+        self.assertGreater(int((self.generated / "last_executed_on.kf").read_text()), 0)
+        [snapshot] = json.loads(subprocess.check_output([*restic, "snapshots", "--json"]))
+        subprocess.run([self.generated / "verify.sh"], capture_output=True, check=True)
+        data = subprocess.check_output([*restic, "dump", snapshot["id"], str(self.source / "notes")])
+        self.assertEqual(data, b"backup me")
 
     def test_precommand_runs_before_mount_check(self):
         self.job["source"]["check_if_mounted"] = True
