@@ -1,7 +1,11 @@
 import fcntl
 import os
+import sqlite3
+import sys
 import time
 import subprocess
+
+from backup_log import record_run, run_copy
 # run overdue jobs from cron or a timer
 
 base_dir = "generated"
@@ -36,18 +40,36 @@ def run_job(folder):
 
         print("\tOverdue!")
         try:
-            result = subprocess.run([os.path.join(folder, "copy.sh")], check=False)
-        except OSError:
+            status, errors, files = run_copy([os.path.join(folder, "copy.sh")])
+        except OSError as e:
             mark_attempt()
+            save_history(folder, 1, [str(e)], [])
             raise
-        if result.returncode == 75:
+        if status == 75:
+            for line in errors:
+                print(line, file=sys.stderr)
             print("\tSkipping: Required drive is not mounted.")
             return
         mark_attempt()
-        result.check_returncode()
-
-        subprocess.run([os.path.join(folder, "remember_current_timestamp.sh")], check=True)
+        if status:
+            save_history(folder, status, errors, files)
+            for line in errors:
+                print(line, file=sys.stderr)
+            raise RuntimeError(f"copy exited with status {status}; see backup_log.py")
+        try:
+            subprocess.run([os.path.join(folder, "remember_current_timestamp.sh")], check=True)
+        except (OSError, subprocess.CalledProcessError) as e:
+            save_history(folder, 1, [str(e)], [])
+            raise
+        save_history(folder, 0, [], [])
         print("\tBackup succeeded.")
+
+
+def save_history(folder, status, errors, files):
+    try:
+        record_run(folder, status, errors, files)
+    except (OSError, sqlite3.Error) as e:
+        print(f"could not save backup history: {e}", file=sys.stderr)
 
 
 for job in os.listdir(base_dir):

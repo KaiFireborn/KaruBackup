@@ -272,7 +272,7 @@ fi
 rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
 """
         elif style_data["mode"] in ("rclone_basic", "rclone_remote"):
-            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links -P --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level WARNING"""
+            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level WARNING"""
         elif style_data["mode"] == "restic_basic":
             if not source_dir.startswith("/"):
                 warn("restic_basic needs an absolute local source path", abort=True)
@@ -381,9 +381,7 @@ echo {fixPath(f"-=- {description}")}
 
 #params
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-LOG_DIR="$SCRIPT_DIR/logs"
 JOB_NAME={fixPath(job_name)}
-LOG_FILE="$LOG_DIR/$JOB_NAME.log"
 
 SOURCE_MOUNT={fixPath(source_mountpoint)}
 DEST_MOUNT={fixPath(remote_mountpoint)}
@@ -391,8 +389,6 @@ SOURCE_DIR={fixPath(source_dir)}
 DEST_DIR={fixPath(remote_dir)}
 EXCLUDE_FILE="$SCRIPT_DIR/excluded_dirs.txt" # by job
 EXCLUDE_FILE_INFERRED="$SCRIPT_DIR/excluded_dirs_inferred.txt"
-
-mkdir -p "$LOG_DIR"
 
 #job
 echo "${{YW}}-=- STARTING SYNC JOB -=-${{NC}}"
@@ -458,6 +454,8 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
         style_data,
     )
     generateTimerHelperFiles(title, manual_only, on_update, interval)
+    writeTextToFile(f"./generated/{title}/destination.kf", remote_dir)
+    writeTextToFile(f"./generated/{title}/destination_base.kf", remote_mountpoint)
     generateVerificationFiles(
         source_dir, source_mountpoint, check_source,
         remote_dir, remote_mountpoint, check_remote, style_data,

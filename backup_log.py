@@ -1,0 +1,135 @@
+import json
+import os
+import re
+import select
+import sqlite3
+import subprocess
+import time
+from collections import Counter, defaultdict, deque
+from contextlib import closing
+from pathlib import Path
+
+HISTORY = Path("irrelevant/backup_history.sqlite3")
+KEEP_DAYS = 30
+KEEP_RUNS = 2000
+ERROR_LINES = 12
+FILE_LIMIT = 20
+
+FILE_ERRORS = (
+    re.compile(r'^rsync: .*?(?:failed to open|failed to read|read errors mapping|link_stat) "([^"]+)"', re.IGNORECASE),
+    re.compile(r'^rsync: file has vanished: "([^"]+)"'),
+    re.compile(r'^error: (?:open|lstat|stat|read) (.+?): ', re.IGNORECASE),
+    re.compile(r'\bERROR\s*:\s+(.+?): (?:Failed to (?:copy|open|read|transfer|update|check)|[Cc]ouldn\'t (?:open|read))\b'),
+)
+
+
+def run_copy(command):
+    errors = deque(maxlen=ERROR_LINES)
+    files = set()
+    pending = b""
+
+    def keep(raw):
+        line = raw.decode(errors="replace").strip()
+        if not line:
+            return
+        errors.append(line[:512])
+        if len(files) < FILE_LIMIT:
+            for pattern in FILE_ERRORS:
+                match = pattern.search(line)
+                if match:
+                    files.add(match[1][:512])
+                    break
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as copy:
+        assert copy.stderr is not None
+        # A background hook may still have stderr open after the copy exits.
+        deadline = None
+        while True:
+            if copy.poll() is not None:
+                deadline = deadline or time.monotonic() + 0.2
+                if time.monotonic() >= deadline:
+                    break
+            ready, _, _ = select.select([copy.stderr], [], [], 0.2)
+            if not ready:
+                if copy.poll() is not None:
+                    break
+                continue
+            chunk = os.read(copy.stderr.fileno(), 4096)
+            if not chunk:
+                break
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                keep(line[:2048])
+            pending = pending[:2048]
+        keep(pending)
+        return copy.wait(), list(errors), sorted(files)
+
+
+def prune_runs(db, now):
+    db.execute("DELETE FROM runs WHERE finished < ?", (now - KEEP_DAYS * 86400,))
+    db.execute("DELETE FROM runs WHERE rowid IN (SELECT rowid FROM runs ORDER BY rowid DESC LIMIT -1 OFFSET ?)", (KEEP_RUNS,))
+
+
+def terminal_text(value):
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in value)
+
+
+def record_run(folder, status, errors, files):
+    folder = Path(folder)
+    destination = folder / "destination.kf"
+    target = destination.read_text() if destination.is_file() else "unknown destination"
+    base = folder / "destination_base.kf"
+    group = base.read_text() if base.is_file() else target
+    HISTORY.parent.mkdir(exist_ok=True)
+    fd = os.open(HISTORY, os.O_CREAT | os.O_WRONLY, 0o600)
+    os.close(fd)
+    now = int(time.time())
+    with closing(sqlite3.connect(HISTORY)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS runs (finished INTEGER, job TEXT, destination TEXT, base TEXT, status INTEGER, errors TEXT, files TEXT)")
+        db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", (
+            now, folder.name, target, group, status, json.dumps(errors), json.dumps(files),
+        ))
+        prune_runs(db, now)
+
+
+def show_report():
+    if not HISTORY.is_file():
+        print("no backup runs recorded yet")
+        return
+    now = int(time.time())
+    with closing(sqlite3.connect(HISTORY)) as db, db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runs'").fetchone():
+            print("no recent backup runs")
+            return
+        prune_runs(db, now)
+        rows = db.execute("SELECT job, destination, base, status, errors, files FROM runs ORDER BY rowid").fetchall()
+    if not rows:
+        print("no recent backup runs")
+        return
+
+    jobs = defaultdict(list)
+    destinations = Counter()
+    for job, destination, group, status, errors, files in rows:
+        jobs[job, destination].append((status, json.loads(errors), json.loads(files)))
+        if status:
+            destinations[group or destination] += 1
+
+    print(f"scheduled backups: last {KEEP_DAYS} days, up to {KEEP_RUNS} runs")
+    for (job, destination), runs in sorted(jobs.items()):
+        failed = [(errors, files) for status, errors, files in runs if status]
+        print(f"{terminal_text(job)} -> {terminal_text(destination)}: {len(runs) - len(failed)} ok, {len(failed)} failures")
+        if failed:
+            errors, _ = failed[-1]
+            if errors:
+                print(f"  last failure: {errors[-1]!r}")
+            for path, count in Counter(path for _, files in failed for path in files).most_common(10):
+                if count > 1:
+                    print(f"  {count}x {terminal_text(path)}")
+
+    if destinations:
+        print("\nfailures by destination:")
+        for destination, count in destinations.most_common():
+            print(f"  {count:4} {'#' * min(count, 20)} {terminal_text(destination)}")
+
+
+if __name__ == "__main__":
+    show_report()

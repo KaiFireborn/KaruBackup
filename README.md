@@ -21,6 +21,12 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 
 The scheduler skips a job that's already running. A failed copy is logged and sends a desktop notification if available, then waits one job interval. A missing mount leaves the job due so it can catch up on the next check. Exit code `75` is reserved for missing mounts. Regenerate existing scripts to pick up this behavior. Don't run `copy.sh` by hand while the same job is running from cron.
 
+## backup history
+
+Run `bash monitor_log.sh` for a summary of scheduled runs, failures by destination, and file errors reported more than once. Not every backup tool error names a file. The history stays local in `irrelevant/`, keeps up to 2,000 runs from the last 30 days, and drops old entries when a run is recorded or the report is opened. It saves a short error excerpt, not transfer progress.
+
+New cron entries no longer write `cron_output.log`. If you already have a cron entry, use `crontab -e` to replace its `>> .../cron_output.log 2>&1` with `>/dev/null 2>&1`. Old logs are not deleted by this change. Regenerate the scripts so the report knows the job destinations.
+
 ## restic
 
 Install `restic` and add a separate job with `"style": {"mode": "restic_basic", "password_file": "/path/to/password-file"}`. Keep the password in that file, not in `jobs.jsonc`. Give the file mode `600` and keep it outside the source. Keep a separate copy of the password: without it you can't restore.

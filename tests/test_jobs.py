@@ -220,6 +220,30 @@ class JobTests(unittest.TestCase):
         self.runOverdue()
         self.assertTrue((self.root / "copied").exists())
 
+    def test_backup_history_keeps_errors_but_not_transfer_progress(self):
+        self.job["style"] = {
+            "mode": "custom",
+            "main_command": 'printf "noisy progress\\n"; printf "rsync: [sender] send_files failed to open \\"trouble.txt\\": Permission denied (13)\\n" >&2; false',
+        }
+        processJob("test-job", self.job)
+        for _ in range(2):
+            self.runOverdue()
+            (self.generated / "last_attempt.kf").write_text("0")
+        report = subprocess.check_output([sys.executable, ROOT / "backup_log.py"], text=True)
+        self.assertIn("test-job", report)
+        self.assertIn(str(self.destination) + "/", report)
+        self.assertIn("2 failures", report)
+        self.assertIn("2x trouble.txt", report)
+        self.assertNotIn("noisy progress", report)
+
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_rclone_failure_keeps_error_details(self):
+        self.job["style"] = {"mode": "rclone_basic"}
+        shutil.rmtree(self.source)
+        processJob("test-job", self.job)
+        result = self.runOverdue()
+        self.assertIn("directory not found", result.stderr)
+
     def verifyJob(self):
         return subprocess.run(
             [self.generated / "verify.sh"], capture_output=True, text=True, check=False,
