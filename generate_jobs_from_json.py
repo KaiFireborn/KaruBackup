@@ -292,6 +292,22 @@ fi
         exit 1
     fi
 fi
+if restic -r "$DEST_DIR" {auth} --no-lock cat config >/dev/null; then
+    :
+else
+    repo_status=$?
+    if [ "$repo_status" -ne 10 ]; then
+        exit "$repo_status"
+    fi
+{generateMountpointChecks(False, job["remote"]["check_if_mounted"], 75)}
+    if [[ "$DEST_DIR" == /* && -e "$DEST_DIR" ]]; then
+        if [[ ! -d "$DEST_DIR" ]] || ! entries=$(ls -A -- "$DEST_DIR") || [[ -n "$entries" ]]; then
+            echo "refusing to initialize a nonempty repository path: $DEST_DIR" >&2
+            exit 1
+        fi
+    fi
+    restic -r "$DEST_DIR" {auth} init
+fi
 restic -r "$DEST_DIR" {auth} backup \\
     --exclude-file "$EXCLUDE_FILE" --exclude-file "$EXCLUDE_FILE_INFERRED" -- "$SOURCE_DIR"
 """

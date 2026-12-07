@@ -522,8 +522,11 @@ class JobTests(unittest.TestCase):
         self.assertFalse((old_source / "inferred").exists())
 
     @unittest.skipUnless(shutil.which("restic"), "requires restic")
-    def test_restic_missing_repository_stays_overdue(self):
+    def test_restic_does_not_initialize_on_missing_mount(self):
         self.resticJob()
+        mount = self.root / "backup"
+        mount.mkdir()
+        self.job["remote"].update(mountpoint=str(mount), path_from_mountpoint="", check_if_mounted=True)
         processJob("test-job", self.job)
         self.runOverdue()
         self.assertFalse(self.destination.exists())
@@ -562,11 +565,25 @@ class JobTests(unittest.TestCase):
         self.job["style"] = {"mode": "restic_basic", "insecure_no_password": True}
         processJob("test-job", self.job)
         restic = ["restic", "--insecure-no-password", "-r", str(self.destination)]
-        subprocess.run([*restic, "init"], capture_output=True, check=True)
+        self.assertFalse(self.destination.exists())
         subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
+        config = (self.destination / "config").read_bytes()
+        subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
+        self.assertEqual((self.destination / "config").read_bytes(), config)
         result = self.verifyJob()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(subprocess.check_output([*restic, "dump", "latest", str(self.source / "notes")]), b"backup me")
+
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_does_not_initialize_with_wrong_password(self):
+        restic = self.resticJob()
+        processJob("test-job", self.job)
+        subprocess.run([*restic, "init"], capture_output=True, check=True)
+        config = (self.destination / "config").read_bytes()
+        Path(restic[-1]).write_text("wrong test password")
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True, check=False)
+        self.assertEqual(result.returncode, 12, result.stderr)
+        self.assertEqual((self.destination / "config").read_bytes(), config)
 
     def test_restic_rejects_password_file_inside_source(self):
         self.job["style"] = {
@@ -593,7 +610,6 @@ class JobTests(unittest.TestCase):
 
     def checkResticRemote(self, restic):
         processJob("test-job", self.job)
-        subprocess.run([*restic, "init"], capture_output=True, check=True)
         self.runOverdue()
         self.assertGreater(int((self.generated / "last_executed_on.kf").read_text()), 0)
         [snapshot] = json.loads(subprocess.check_output([*restic, "snapshots", "--json"]))

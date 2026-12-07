@@ -37,7 +37,7 @@ For separately protected storage, you can replace `password_file` with `"insecur
 
 Use an absolute source path, including for mounted drives. For data on another machine, mount it first or run the job on that machine. The repository is under the destination base and optional subfolder, with `category/job_name` appended. Use a separate directory from any mirror, and keep it outside the source. For remote repositories use a prefix such as `sftp:backup-host:/` or `rclone:backup-remote:/` and set `remote.check_if_mounted` to `false`. Set up SSH or rclone so it works without prompting.
 
-Initialize once with `restic -r REPO -p PASSWORD_FILE init`. For removable drives, check the mount first. Generate the scripts and run `generated/JOB/copy.sh` to take a snapshot. KaruBackup doesn't initialize repositories or delete snapshots on its own. Restic uses its own exclude pattern rules.
+Generate the scripts and run `generated/JOB/copy.sh` or let cron run it. The first backup initializes a missing repository after mount checks. An existing repository is reused; a failed login doesn't trigger initialization. For removable destinations, set `remote.check_if_mounted` to `true`. KaruBackup doesn't delete snapshots on its own. Restic uses its own exclude pattern rules.
 
 List versions with `restic -r REPO -p PASSWORD_FILE snapshots` and restore a chosen version with `restic -r REPO -p PASSWORD_FILE restore SNAPSHOT_ID --target EMPTY_FOLDER`.
 
