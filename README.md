@@ -21,6 +21,8 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 
 The scheduler skips a job that's already running. A failed copy is logged and sends a desktop notification if available, then waits one job interval. A missing mount leaves the job due so it can catch up on the next check. Exit code `75` is reserved for missing mounts. Regenerate existing scripts to pick up this behavior. Don't run `copy.sh` by hand while the same job is running from cron.
 
+Regeneration checks the new scripts before replacing the old ones. Schedule-only changes keep the last-run timestamps. If a scheduler pass is active, retry regeneration after it finishes. Don't regenerate while a manual copy is running.
+
 ## backup history
 
 Run `bash monitor_log.sh` for a summary of scheduled runs, failures by destination, and file errors reported more than once. Not every backup tool error names a file. The history stays local in `irrelevant/`, keeps up to 2,000 runs from the last 30 days, and drops old entries when a run is recorded or the report is opened. It saves a short error excerpt, not transfer progress.

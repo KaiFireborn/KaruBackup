@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from generate_jobs_from_json import processJob
+from generate_jobs_from_json import generate_job_files, processJob
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -243,6 +243,61 @@ class JobTests(unittest.TestCase):
         processJob("test-job", self.job)
         result = self.runOverdue()
         self.assertIn("directory not found", result.stderr)
+
+    def test_bad_regeneration_leaves_working_jobs_untouched(self):
+        processJob("test-job", self.job)
+        original = (self.generated / "copy.sh").read_bytes()
+        self.job["style"]["mode"] = "invalid"
+        Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+        with self.assertRaises(ValueError):
+            generate_job_files()
+        self.assertEqual((self.generated / "copy.sh").read_bytes(), original)
+
+    def test_regeneration_preserves_timestamps_for_same_backup(self):
+        processJob("test-job", self.job)
+        (self.generated / "last_executed_on.kf").write_text("100")
+        (self.generated / "last_attempt.kf").write_text("110")
+        self.job["trigger"]["every_n_units"] = 2
+        Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+        generate_job_files()
+        self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "100")
+        self.assertEqual((self.generated / "last_attempt.kf").read_text(), "110")
+        self.assertEqual((self.generated / "exec_every_n_sec.kf").read_text(), "7200")
+
+    def test_scheduler_skips_regeneration_lock(self):
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+        with Path(".generation.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("skipping", self.runOverdue().stdout)
+        self.assertFalse((self.root / "copied").exists())
+
+    def test_invalid_generated_shell_leaves_old_scripts(self):
+        processJob("test-job", self.job)
+        original = (self.generated / "copy.sh").read_bytes()
+        self.job["precommand"] = "if true; then"
+        Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+        with self.assertRaises(subprocess.CalledProcessError):
+            generate_job_files()
+        self.assertEqual((self.generated / "copy.sh").read_bytes(), original)
+
+    def test_invalid_interval_leaves_old_schedule(self):
+        processJob("test-job", self.job)
+        for interval in (1.5, 0, -2, True):
+            with self.subTest(interval=interval):
+                self.job["trigger"]["every_n_units"] = interval
+                Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+                with self.assertRaises(ValueError):
+                    generate_job_files()
+                self.assertEqual((self.generated / "exec_every_n_sec.kf").read_text(), "3600")
+
+    def test_scheduler_uses_previous_jobs_after_interrupted_generation(self):
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+        Path("generated").rename(".generated-previous")
+        self.runOverdue()
+        self.assertTrue(Path("copied").exists())
+        self.assertGreater(int((self.generated / "last_executed_on.kf").read_text()), 0)
 
     def verifyJob(self):
         return subprocess.run(

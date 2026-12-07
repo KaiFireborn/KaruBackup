@@ -4,7 +4,9 @@ import os
 import re
 import shlex
 import shutil
-import traceback
+import fcntl
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 APP_NAME = "KaruBackup"
 ACCEPTED_STYLE_MODES = [
@@ -61,7 +63,9 @@ def fixPath(path):
     return shlex.quote(path)
 
 
-def processJob(title, job):
+def processJob(title, job, output="generated"):
+    folder = f"{output}/{title}"
+
     def joinPath(base, subpath, remote_prefix=False):
         if not subpath:
             return base
@@ -92,9 +96,9 @@ def processJob(title, job):
         excluded_dirs_total = (
             excluded  # + (all_dirs in root - included) # TODO: handle this
         )
-        os.makedirs(f"./generated/{title}", exist_ok=True)
+        os.makedirs(folder, exist_ok=True)
         writeTextToFile(
-            f"./generated/{title}/excluded_dirs.txt", "\n".join(excluded_dirs_total)
+            f"{folder}/excluded_dirs.txt", "\n".join(excluded_dirs_total)
         )
 
         if "~" in source_dir:
@@ -114,34 +118,13 @@ def processJob(title, job):
         return remote_dir, remote_mountpoint, check_remote
 
     def processTrigger(trigger):
-        # TODO: check what unit kron and stuff use, assuming seconds
-        interval = trigger["every_n_units"]
-        manual_only, on_update = False, False
-        if trigger["every_n_units"] == -1:
-            manual_only = True
-        elif trigger["every_n_units"] == 0:
-            on_update = True  # check how rsync can be made to watch for fiel changes?
-        elif trigger["every_n_units"] > 0:
-            match trigger["unit"]:
-                case "minute":
-                    interval *= 1
-                case "hour":
-                    interval *= 60
-                case "day":
-                    interval *= 60 * 24
-                case "week":
-                    interval *= 60 * 24 * 7
-                case _:
-                    warn(
-                        f"Invalid schedule option unit: {trigger['unit']}, allowed minute/hour/day/week",
-                        abort=True,
-                    )
-        else:
-            warn(
-                f"Invalid schedule option mode: {trigger['every_n_units']}, allowed -1 to +inf "
-            )
-
-        return manual_only, on_update, interval
+        count = trigger["every_n_units"]
+        minutes = {"minute": 1, "hour": 60, "day": 1440, "week": 10080}
+        if type(count) is not int or (count != -1 and count < 1):
+            raise ValueError("use -1 for manual jobs or a positive integer interval")
+        if trigger["unit"] not in minutes:
+            raise ValueError("use minute, hour, day or week")
+        return count == -1, -1 if count == -1 else count * minutes[trigger["unit"]]
 
     def processStyle(style):
         if style["mode"] not in ACCEPTED_STYLE_MODES:
@@ -161,8 +144,7 @@ def processJob(title, job):
         source_dir, source_mountpoint, check_source,
         remote_dir, remote_mountpoint, check_remote, style,
     ):
-        job_name = title
-        generated_folder = f"./generated/{job_name}/"
+        generated_folder = folder + "/"
         os.makedirs(generated_folder, exist_ok=True)
 
         if style["mode"] == "restic_basic":
@@ -230,8 +212,8 @@ exit 2'''
         writeTextToFile(generated_folder + verification_script_name, script)
         subprocess.run(["chmod", "+x", generated_folder + verification_script_name])
 
-    def generateTimerHelperFiles(job_name, manual_only, on_update, interval_minutes):
-        generated_folder = f"./generated/{job_name}/"
+    def generateTimerHelperFiles(manual_only, interval_minutes):
+        generated_folder = folder + "/"
         os.makedirs(generated_folder, exist_ok=True)
 
         if manual_only:
@@ -421,8 +403,8 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
 {generateNotificationCommand(style_data["mode"], "$JOB_NAME finished in $MIN min $SEC sec")}
         """  # TODO: improve final notification with number of copied files and so on
         # precommand; match style: rsync from source to remote recursive, minimal, progress
-        os.makedirs(f"./generated/{job_name}/", exist_ok=True)
-        filename = f"./generated/{job_name}/copy.sh"
+        os.makedirs(folder, exist_ok=True)
+        filename = f"{folder}/copy.sh"
         writeTextToFile(filename, script)
         subprocess.run(["chmod", "+x", filename])
 
@@ -437,7 +419,7 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
     precommand = job.get("precommand", "")
     maincommand = generateMainCommand(style_data, source_dir, remote_dir)
     postcommand = job.get("postcommand", "")
-    manual_only, on_update, interval = processTrigger(job["trigger"])
+    manual_only, interval = processTrigger(job["trigger"])
     generateCopyJob(
         source_dir,
         source_mountpoint,
@@ -453,45 +435,54 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
         postcommand,
         style_data,
     )
-    generateTimerHelperFiles(title, manual_only, on_update, interval)
-    writeTextToFile(f"./generated/{title}/destination.kf", remote_dir)
-    writeTextToFile(f"./generated/{title}/destination_base.kf", remote_mountpoint)
+    generateTimerHelperFiles(manual_only, interval)
+    writeTextToFile(f"{folder}/destination.kf", remote_dir)
+    writeTextToFile(f"{folder}/destination_base.kf", remote_mountpoint)
     generateVerificationFiles(
         source_dir, source_mountpoint, check_source,
         remote_dir, remote_mountpoint, check_remote, style_data,
     )
 
 
-def clearGeneratedFolder():
-    folder = "./generated/"
-    for filename in os.listdir(folder):
-        file_path = os.path.join(folder, filename)
-        try:
-            if os.path.isfile(file_path) or os.path.islink(file_path):
-                os.unlink(file_path)
-            elif os.path.isdir(file_path):
-                shutil.rmtree(file_path)
-        except Exception as e:
-            print("Failed to delete %s. Reason: %s" % (file_path, e))
-    print("Cleared generated/ folder")
-
-
-def listJobs(verbose=False):
-    # for every folder in generated, check when the job last attempted and last succesful from its log, potentially with extra data
-    # also list jobs from jobs.jsonc which were configured but failed to be generated
-    pass  # TODO
-
-
 def generate_job_files():
-    clearGeneratedFolder()
-    config = readJson("jobs.jsonc")
-    for title, job in config["jobs"].items():
+    generated = Path("generated")
+    previous = Path(".generated-previous")
+    with open(".generation.lock", "a") as lock, TemporaryDirectory(dir=".") as tmp:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if previous.exists():
+            if generated.exists():
+                shutil.rmtree(previous)
+            else:
+                previous.rename(generated)
+        jobs = readJson("jobs.jsonc")["jobs"]
+        staged = Path(tmp) / "new"
+        staged.mkdir()
+        for title, job in jobs.items():
+            if Path(title).name != title or title in ("", ".", ".."):
+                raise ValueError("invalid job name")
+            processJob(title, job, str(staged))
+            new = staged / title
+            old = generated / title
+            for script in new.glob("*.sh"):
+                subprocess.run(["bash", "-n", script], check=True)
+                if not os.access(script, os.X_OK):
+                    raise ValueError(f"script isn't executable: {script.name}")
+            if all((old / name).is_file() and (old / name).read_bytes() == (new / name).read_bytes()
+                   for name in ("copy.sh", "excluded_dirs.txt")):
+                for name in ("last_executed_on.kf", "last_attempt.kf"):
+                    if (old / name).is_file():
+                        shutil.copyfile(old / name, new / name)
+        if generated.exists():
+            generated.rename(previous)
         try:
-            processJob(title, job)
-            print("Processed job", title)
-        except Exception as e:
-            print(f"AE: Generating job {title} failed!!!", e)
-            traceback.print_exc()
+            staged.rename(generated)
+        except OSError:
+            if previous.exists():
+                previous.rename(generated)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous)
+        print(f"Generated {len(jobs)} jobs")
 
 
 if __name__ == "__main__":

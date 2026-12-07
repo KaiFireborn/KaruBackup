@@ -116,8 +116,8 @@
               },
               "every_n_units": {
                 "type": "integer",
-                "minimum": -1,
-                "description": "Interval frequency. -1 means manual_only, 0 means on_update."
+                "anyOf": [{"const": -1}, {"minimum": 1}],
+                "description": "Positive interval, or -1 for manual jobs."
               }
             }
           },

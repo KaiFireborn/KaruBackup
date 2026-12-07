@@ -72,25 +72,46 @@ def save_history(folder, status, errors, files):
         print(f"could not save backup history: {e}", file=sys.stderr)
 
 
-for job in os.listdir(base_dir):
-    print("Checking", job)
-    subfolder_path = os.path.join(base_dir, job)
-    if not os.path.isdir(subfolder_path):
-        continue
+def run_overdue():
+    for job in os.listdir(base_dir):
+        print("Checking", job)
+        subfolder_path = os.path.join(base_dir, job)
+        if not os.path.isdir(subfolder_path):
+            continue
 
-    if os.path.exists(os.path.join(subfolder_path, "MANUAL_ONLY.kf")):
-        print("\tSkipping: Manual only.")
-        continue
+        if os.path.exists(os.path.join(subfolder_path, "MANUAL_ONLY.kf")):
+            print("\tSkipping: Manual only.")
+            continue
 
-    try:
-        run_job(subfolder_path)
-    except Exception as e:
-        print("\tFail.", e, flush=True)
-        env = os.environ.copy()
-        env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
         try:
-            subprocess.run(
-                ["notify-send", "-a", "KaruBackup", f"{job} failed", str(e)], env=env, check=False
-            )
-        except OSError:
-            pass
+            run_job(subfolder_path)
+        except Exception as e:
+            print("\tFail.", e, flush=True)
+            env = os.environ.copy()
+            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
+            try:
+                subprocess.run(
+                    ["notify-send", "-a", "KaruBackup", f"{job} failed", str(e)], env=env, check=False
+                )
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    with open(".generation.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("jobs are being generated; skipping this check")
+        else:
+            if os.path.isdir(base_dir):
+                run_overdue()
+            else:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    print("jobs are being updated; skipping this check")
+                else:
+                    if not os.path.isdir(base_dir) and os.path.isdir(".generated-previous"):
+                        os.rename(".generated-previous", base_dir)
+                    run_overdue()
