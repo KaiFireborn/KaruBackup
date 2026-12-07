@@ -557,6 +557,17 @@ class JobTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("repository must be outside", result.stderr)
 
+    @unittest.skipUnless(shutil.which("restic"), "requires restic")
+    def test_restic_backup_and_check_without_password(self):
+        self.job["style"] = {"mode": "restic_basic", "insecure_no_password": True}
+        processJob("test-job", self.job)
+        restic = ["restic", "--insecure-no-password", "-r", str(self.destination)]
+        subprocess.run([*restic, "init"], capture_output=True, check=True)
+        subprocess.run([self.generated / "copy.sh"], capture_output=True, check=True)
+        result = self.verifyJob()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(subprocess.check_output([*restic, "dump", "latest", str(self.source / "notes")]), b"backup me")
+
     def test_restic_rejects_password_file_inside_source(self):
         self.job["style"] = {
             "mode": "restic_basic", "password_file": str(self.source / "password"),

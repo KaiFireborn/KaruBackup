@@ -138,7 +138,8 @@ def processJob(title, job, output="generated"):
         return description + " " + category
 
     def resticCommand(style, remote_dir):
-        return f'restic -r {fixPath(remote_dir)} -p {fixPath(style["password_file"])}'
+        auth = "--insecure-no-password" if style.get("insecure_no_password") is True else f'-p {fixPath(style["password_file"])}'
+        return f"restic -r {fixPath(remote_dir)} {auth}"
 
     def generateVerificationFiles(
         source_dir, source_mountpoint, check_source,
@@ -259,11 +260,24 @@ rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCL
             if not source_dir.startswith("/"):
                 warn("restic_basic needs an absolute local source path", abort=True)
             password_file = style_data.get("password_file")
-            if not isinstance(password_file, str) or not os.path.isabs(password_file):
-                warn("restic_basic needs an absolute password_file path", abort=True)
             source_path = os.path.realpath(source_dir)
-            if os.path.commonpath([source_path, os.path.realpath(password_file)]) == source_path:
-                warn("restic password file must be outside the source", abort=True)
+            password_check = ""
+            auth = "--insecure-no-password"
+            if style_data.get("insecure_no_password") is True:
+                if "password_file" in style_data:
+                    warn("choose insecure_no_password or password_file, not both", abort=True)
+            else:
+                if not isinstance(password_file, str) or not os.path.isabs(password_file):
+                    raise ValueError("restic_basic needs an absolute password_file path")
+                if os.path.commonpath([source_path, os.path.realpath(password_file)]) == source_path:
+                    warn("restic password file must be outside the source", abort=True)
+                auth = '-p "$PASSWORD_FILE"'
+                password_check = f"""PASSWORD_FILE=$(realpath -e -- {fixPath(password_file)})
+if [[ "$PASSWORD_FILE" == "${{SOURCE_DIR%/}}/"* ]]; then
+    echo "restic password file must be outside the source" >&2
+    exit 1
+fi
+"""
             if not remote_dir.startswith(("/", "sftp:", "rclone:")):
                 warn("restic_basic needs an absolute repository path, sftp: or rclone:", abort=True)
             if remote_dir.startswith("/") and os.path.commonpath(
@@ -271,19 +285,14 @@ rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCL
             ) == source_path:
                 warn("restic repository must be outside the source", abort=True)
             return f"""SOURCE_DIR=$(realpath -e -- "$SOURCE_DIR")
-PASSWORD_FILE=$(realpath -e -- {fixPath(password_file)})
-if [[ "$PASSWORD_FILE" == "${{SOURCE_DIR%/}}/"* ]]; then
-    echo "restic password file must be outside the source" >&2
-    exit 1
-fi
-if [[ "$DEST_DIR" == /* ]]; then
+{password_check}if [[ "$DEST_DIR" == /* ]]; then
     DEST_DIR=$(realpath -m -- "$DEST_DIR")
     if [[ "$DEST_DIR" == "$SOURCE_DIR" || "$DEST_DIR" == "${{SOURCE_DIR%/}}/"* ]]; then
         echo "restic repository must be outside the source" >&2
         exit 1
     fi
 fi
-restic -r "$DEST_DIR" -p "$PASSWORD_FILE" backup \\
+restic -r "$DEST_DIR" {auth} backup \\
     --exclude-file "$EXCLUDE_FILE" --exclude-file "$EXCLUDE_FILE_INFERRED" -- "$SOURCE_DIR"
 """
         elif (

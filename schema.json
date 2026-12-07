@@ -78,6 +78,10 @@
                 "type": "string",
                 "description": "Custom command formatting template string."
               },
+              "insecure_no_password": {
+                "type": "boolean",
+                "description": "Use an empty restic password. Only for separately protected storage."
+              },
               "password_file": {
                 "type": "string",
                 "pattern": "^/",
@@ -97,7 +101,12 @@
             "allOf": [
               {
                 "if": {"properties": {"mode": {"const": "restic_basic"}}},
-                "then": {"required": ["password_file"]}
+                "then": {
+                  "oneOf": [
+                    {"required": ["password_file"], "properties": {"insecure_no_password": {"const": false}}},
+                    {"required": ["insecure_no_password"], "properties": {"insecure_no_password": {"const": true}}, "not": {"required": ["password_file"]}}
+                  ]
+                }
               }
             ]
           },

@@ -33,6 +33,8 @@ New cron entries no longer write `cron_output.log`. If you already have a cron e
 
 Install `restic` and add a separate job with `"style": {"mode": "restic_basic", "password_file": "/path/to/password-file"}`. Keep the password in that file, not in `jobs.jsonc`. Give the file mode `600` and keep it outside the source. Keep a separate copy of the password: without it you can't restore.
 
+For separately protected storage, you can replace `password_file` with `"insecure_no_password": true`. Use `--insecure-no-password` instead of `-p PASSWORD_FILE` in every manual restic command below. This gives no password protection to anyone who can read the repository.
+
 Use an absolute source path, including for mounted drives. For data on another machine, mount it first or run the job on that machine. The repository is under the destination base and optional subfolder, with `category/job_name` appended. Use a separate directory from any mirror, and keep it outside the source. For remote repositories use a prefix such as `sftp:backup-host:/` or `rclone:backup-remote:/` and set `remote.check_if_mounted` to `false`. Set up SSH or rclone so it works without prompting.
 
 Initialize once with `restic -r REPO -p PASSWORD_FILE init`. For removable drives, check the mount first. Generate the scripts and run `generated/JOB/copy.sh` to take a snapshot. KaruBackup doesn't initialize repositories or delete snapshots on its own. Restic uses its own exclude pattern rules.
