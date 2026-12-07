@@ -27,6 +27,8 @@ Regeneration checks the new scripts before replacing the old ones. Schedule-only
 
 Run `./watch_backup_status.sh` for running, due, scheduled and manual jobs, with last success and next run. The clock refreshes every two seconds; progress updates only when the copy tool reports it. Old progress samples show their age instead of an ETA. Regenerate the scripts when backups are idle to enable rclone and restic progress. For a single view with full destinations, run `python3 src/backup_status.py` and pipe it to `less`. Due jobs are eligible, not a promise that their drives are connected.
 
+The status view labels each job as restic, mirror (rsync or rclone), or custom. Use `python3 src/backup_status.py --json` for a read-only status snapshot.
+
 The scheduler doesn't request a shutdown inhibitor. If it receives a stop signal during a copy, it stops the copy and leaves the job due for a later run. Don't wait on a backup before shutting down.
 
 Run `bash monitor_log.sh` for a summary of scheduled runs, failures by destination, and file errors reported more than once. Not every backup tool error names a file. The history stays local in `irrelevant/`, keeps up to 2,000 runs from the last 30 days, and drops old entries when a run is recorded or the report is opened. It saves a short error excerpt, not transfer progress.
