@@ -1,12 +1,15 @@
 import json5
 import subprocess
 import os
+import re
 import shlex
 import shutil
 import traceback
 
 APP_NAME = "KaruBackup"
-ACCEPTED_STYLE_MODES = ["custom", "rsync_basic", "rclone_basic", "restic_basic"]
+ACCEPTED_STYLE_MODES = [
+    "custom", "rsync_basic", "rsync_remote", "rclone_basic", "rclone_remote", "restic_basic"
+]
 INITIALLY_OVERDUE = True
 
 
@@ -186,14 +189,23 @@ date +%s > "$(dirname "$0")/{timemark_marker_filename}"
         writeTextToFile(generated_folder + interval_filename, interval_content)
 
     def generateMainCommand(style_data, source_dir, remote_dir):
-        if style_data["mode"] == "rsync_basic":
-            return """
+        if style_data["mode"] in ("rsync_basic", "rsync_remote"):
+            remote_options = ""
+            if style_data["mode"] == "rsync_remote":
+                endpoints = (source_dir, remote_dir)
+                remote_paths = [path for path in endpoints if ":" in path.split("/", 1)[0]]
+                if len(remote_paths) != 1 or not re.match(
+                    r"^(?:[^\s:@/]+@)?(?:\[[^\]]+\]|[^\s:@/]+):(?!:)", remote_paths[0]
+                ):
+                    warn("rsync_remote needs one SSH endpoint (host:path)", abort=True)
+                remote_options = " -zs --mkpath"
+            return f"""
 if [[ "$DEST_DIR" == /* ]]; then
     mkdir -p "$DEST_DIR"
 fi
-rsync -a --delete --info=progress2 --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
+rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
 """
-        elif style_data["mode"] == "rclone_basic":
+        elif style_data["mode"] in ("rclone_basic", "rclone_remote"):
             return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links -P --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level WARNING"""
         elif style_data["mode"] == "restic_basic":
             raise NotImplementedError  # TODO

@@ -124,6 +124,47 @@ class JobTests(unittest.TestCase):
         self.assertTrue((self.destination / "keep").exists())
         self.assertFalse((self.destination / "notes").exists())
 
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_rclone_remote_accepts_a_named_source_and_destination(self):
+        self.job["style"] = {"mode": "rclone_remote"}
+        self.job["source"]["mountpoint"] = "testsource:/"
+        self.job["remote"]["mountpoint"] = "testdest:/"
+        env = {"RCLONE_CONFIG_TESTSOURCE_TYPE": "local", "RCLONE_CONFIG_TESTDEST_TYPE": "local"}
+        with patch.dict(os.environ, env):
+            processJob("test-job", self.job)
+            self.runOverdue()
+        self.assertEqual((self.destination / "notes").read_text(), "backup me")
+        self.assertFalse((self.destination / "skip").exists())
+
+    @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
+    def test_rsync_remote_accepts_an_ssh_destination(self):
+        self.job["style"] = {"mode": "rsync_remote"}
+        self.job["remote"]["mountpoint"] = "testhost:/"
+        ssh = self.root / "bin" / "test-ssh"
+        ssh.write_text('#!/bin/sh\n[ "$1" = testhost ] || exit 1\nshift\nexec "$@"\n')
+        ssh.chmod(0o700)
+        with patch.dict(os.environ, {"RSYNC_RSH": '"' + str(ssh) + '"'}):
+            processJob("test-job", self.job)
+            self.runOverdue()
+        self.assertEqual((self.destination / "notes").read_text(), "backup me")
+        self.assertFalse((self.destination / "skip").exists())
+
+    def test_rsync_remote_rejects_invalid_ssh_endpoints(self):
+        self.job["style"] = {"mode": "rsync_remote"}
+        for source, dest in (("/", "/"), ("source:/", "dest:/"), ("/", "dest::/")):
+            with self.subTest(source=source, dest=dest):
+                self.job["source"]["mountpoint"] = source
+                self.job["remote"]["mountpoint"] = dest
+                with self.assertRaisesRegex(ValueError, "one SSH endpoint"):
+                    processJob("test-job", self.job)
+
+    def test_rsync_basic_does_not_create_relative_destination_parents(self):
+        self.job["remote"]["mountpoint"] = ""
+        self.job["remote"]["path_from_mountpoint"] = "missing/"
+        processJob("test-job", self.job)
+        self.runOverdue()
+        self.assertFalse((self.root / "missing").exists())
+
     def test_precommand_runs_before_mount_check(self):
         self.job["source"]["check_if_mounted"] = True
         self.job["source"]["mountpoint"] = str(self.source) + "/"

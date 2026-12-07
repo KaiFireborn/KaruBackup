@@ -38,7 +38,7 @@
             "properties": {
               "mountpoint": {
                 "type": "string",
-                "description": "Absolute source path to the mountpoint, use `/` for root. Must not contain tilde (~); must start and end with `/`"
+                "description": "Local mount path or remote prefix. Use / for root. No tilde."
               },
               "path_from_mountpoint": {
                 "type": "string",
@@ -46,7 +46,7 @@
               },
               "check_if_mounted": {
                 "type": "boolean",
-                "description": "if true and the mount dir isn't a mountpoint, aborts job. Set to false if the path is on the / drive or an RSYNC remote!"
+                "description": "Check a local mount before copying. Set false for remote endpoints."
               },
               "explicit_exclude": {
                 "type": "array",
@@ -68,11 +68,12 @@
                 "enum": [
                   "custom",
                   "rsync_basic",
+                  "rsync_remote",
                   "rclone_basic",
-                  "restic_basic",
-                  "encrypted"
+                  "rclone_remote",
+                  "restic_basic"
                 ],
-                "description": "Choose `rclone_basic` if backing up to or from rclone remote; Choose `rsync_basic` (simple) or `restic_basic` (incremental) for backups on the same filesystem or to attached disks; Choose `restic_basic`."
+                "description": "Use rsync_basic for local paths, rsync_remote for one SSH endpoint, and either rclone mode for configured rclone remotes. restic_basic is reserved."
               },
               "main_command": {
                 "type": "string",
@@ -88,18 +89,6 @@
             },
             "then": {
               "required": ["main_command"]
-            }
-          },
-
-        "if": {
-              "properties": {
-                "mode": {
-                  "const": "encrypted"
-                }
-              }
-            },
-            "then": {
-              "required": ["passphrase"]
             }
           },
           "postcommand": {
@@ -122,22 +111,25 @@
             }
           },
           "remote": {
+            "type": "object",
             "required": [
               "mountpoint",
               "path_from_mountpoint",
               "check_if_mounted"
             ],
-            "mountpoint": {
-              "type": "string",
-              "description": "Absolute path to mountpoint, must start and end with /, no ~ allowed."
-            },
-            "check_if_mounted": {
-              "type": "boolean",
-              "description": "if true and the mount dir isn't a mountpoint, aborts job. Set to false if the path is on the / drive or an RSYNC remote!"
-            },
-            "path_from_mountpoint": {
-              "type": "string",
-              "description": "Relative path of folder to back up to starting at specified mountpoint. Must end but not start with /"
+            "properties": {
+              "mountpoint": {
+                "type": "string",
+                "description": "Local mount path or remote prefix. No tilde."
+              },
+              "check_if_mounted": {
+                "type": "boolean",
+                "description": "Check a local mount before copying. Set false for remote endpoints."
+              },
+              "path_from_mountpoint": {
+                "type": "string",
+                "description": "Path after mountpoint, before category and job name."
+              }
             }
           }
         }

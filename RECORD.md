@@ -8,3 +8,9 @@
 - Fixed the rsync command's missing quote and shell quoting for paths, and resolved generated helper files relative to their scripts. Existing sync options and the config shape are unchanged.
 - Kept inferred excludes for relative local paths and left the original custom path substitutions in place for compatibility.
 - Regression tests use synthetic paths and local files. No real backups, mounts, or cron jobs were run. `jobs.jsonc` was not changed.
+
+## remote copies
+
+- `rclone_remote` uses the same command as `rclone_basic` and keeps existing configs working.
+- `rsync_remote` supports one SSH endpoint. Use rsync 3.2.3 or newer for `--mkpath` and configure SSH so it works without prompting. For two remote endpoints, use two rclone remotes or run rsync on one of the hosts.
+- Updated the schema without changing the config layout. The machine's job list is in `irrelevant/JOBS.md` (not tracked).
