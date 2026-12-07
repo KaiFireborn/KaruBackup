@@ -11,6 +11,14 @@ import backup_log
 
 
 class BackupLogTests(unittest.TestCase):
+    def test_copy_reports_rsync_progress_without_logging_it_as_an_error(self):
+        updates = []
+        status, errors, _ = backup_log.run_copy([
+            sys.executable, "-c", "print('  128  25%  1.00MB/s  0:00:15', end='\\r')",
+        ], progress=updates.append)
+        self.assertEqual((status, errors), (0, []))
+        self.assertEqual(updates, [(25, "0:00:15")])
+
     def test_report_handles_an_empty_database(self):
         with TemporaryDirectory() as tmp, patch.object(backup_log, "HISTORY", Path(tmp) / "history.sqlite3"):
             backup_log.HISTORY.touch()

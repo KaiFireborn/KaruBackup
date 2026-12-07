@@ -299,6 +299,28 @@ class JobTests(unittest.TestCase):
         self.assertTrue(Path("copied").exists())
         self.assertGreater(int((self.generated / "last_executed_on.kf").read_text()), 0)
 
+    def test_scheduler_stop_leaves_running_job_due(self):
+        self.job["style"] = {"mode": "custom", "main_command": "touch running; sleep 30"}
+        processJob("test-job", self.job)
+        with subprocess.Popen([sys.executable, ROOT / "run_overdue_backups.py"]) as scheduler:
+            try:
+                import time
+
+                deadline = time.monotonic() + 3
+                while not Path("running").exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(Path("running").exists())
+                report = subprocess.check_output([sys.executable, ROOT / "backup_status.py"], text=True)
+                self.assertIn("Running (1)", report)
+                scheduler.terminate()
+                self.assertEqual(scheduler.wait(timeout=4), 0)
+            finally:
+                if scheduler.poll() is None:
+                    scheduler.kill()
+        self.assertFalse((self.generated / "progress.kf").exists())
+        self.assertFalse((self.generated / "last_attempt.kf").exists())
+        self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
+
     def verifyJob(self):
         return subprocess.run(
             [self.generated / "verify.sh"], capture_output=True, text=True, check=False,

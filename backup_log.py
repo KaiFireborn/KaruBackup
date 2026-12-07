@@ -2,6 +2,7 @@ import json
 import os
 import re
 import select
+import signal
 import sqlite3
 import subprocess
 import time
@@ -23,15 +24,41 @@ FILE_ERRORS = (
 )
 
 
-def run_copy(command):
+def parse_progress(line):
+    match = re.search(r"\b(\d{1,3})%.*?(?:ETA\s+([\w:-]+)|(\d+:\d+:\d+)\s*$)", line)
+    if match and int(match[1]) <= 100:
+        return int(match[1]), match[2] or match[3]
+    if line.startswith('{"message_type":"status"'):
+        try:
+            info = json.loads(line)
+            return min(100, int(info.get("percent_done", 0) * 100)), info.get("seconds_remaining")
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def run_copy(command, progress=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
-    pending = b""
 
-    def keep(raw):
+    def keep(raw, is_error):
         line = raw.decode(errors="replace").strip()
         if not line:
             return
+        update = parse_progress(line)
+        if update is not None:
+            if progress is not None:
+                progress(update)
+            return
+        if not is_error:
+            return
+        if line.startswith('{"message_type":"error"'):
+            try:
+                item = json.loads(line).get("item")
+                if isinstance(item, str) and len(files) < FILE_LIMIT:
+                    files.add(item[:512])
+            except ValueError:
+                pass
         errors.append(line[:512])
         if len(files) < FILE_LIMIT:
             for pattern in FILE_ERRORS:
@@ -39,29 +66,43 @@ def run_copy(command):
                 if match:
                     files.add(match[1][:512])
                     break
-    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as copy:
-        assert copy.stderr is not None
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as copy:
+        assert copy.stdout is not None and copy.stderr is not None
         # A background hook may still have stderr open after the copy exits.
         deadline = None
-        while True:
-            if copy.poll() is not None:
-                deadline = deadline or time.monotonic() + 0.2
-                if time.monotonic() >= deadline:
-                    break
-            ready, _, _ = select.select([copy.stderr], [], [], 0.2)
-            if not ready:
+        pending = {copy.stdout: b"", copy.stderr: b""}
+        try:
+            while pending:
                 if copy.poll() is not None:
-                    break
-                continue
-            chunk = os.read(copy.stderr.fileno(), 4096)
-            if not chunk:
-                break
-            *lines, pending = (pending + chunk).split(b"\n")
-            for line in lines:
-                keep(line[:2048])
-            pending = pending[:2048]
-        keep(pending)
-        return copy.wait(), list(errors), sorted(files)
+                    deadline = deadline or time.monotonic() + 0.2
+                    if time.monotonic() >= deadline:
+                        break
+                ready, _, _ = select.select(list(pending), [], [], 0.2)
+                for stream in ready:
+                    chunk = os.read(stream.fileno(), 4096)
+                    if not chunk:
+                        keep(pending.pop(stream), stream is copy.stderr)
+                        continue
+                    *lines, tail = re.split(rb"[\r\n]", pending[stream] + chunk)
+                    for line in lines:
+                        keep(line[:2048], stream is copy.stderr)
+                    pending[stream] = tail[:2048]
+            for stream, tail in pending.items():
+                keep(tail, stream is copy.stderr)
+            return copy.wait(), list(errors), sorted(files)
+        except BaseException:
+            try:
+                os.killpg(copy.pid, signal.SIGTERM)
+                copy.wait(timeout=2)
+            except ProcessLookupError:
+                pass
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(copy.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
 
 
 def prune_runs(db, now):

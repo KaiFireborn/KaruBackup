@@ -1,11 +1,13 @@
 import fcntl
 import os
+import signal
 import sqlite3
 import sys
 import time
 import subprocess
 
 from backup_log import record_run, run_copy
+from backup_status import live_progress
 # run overdue jobs from cron or a timer
 
 base_dir = "generated"
@@ -40,7 +42,8 @@ def run_job(folder):
 
         print("\tOverdue!")
         try:
-            status, errors, files = run_copy([os.path.join(folder, "copy.sh")])
+            with live_progress(folder) as update:
+                status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update)
         except OSError as e:
             mark_attempt()
             save_history(folder, 1, [str(e)], [])
@@ -97,7 +100,12 @@ def run_overdue():
                 pass
 
 
+def stop_scheduler(_signum, _frame):
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_scheduler)
     with open(".generation.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)

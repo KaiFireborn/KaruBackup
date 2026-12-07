@@ -25,6 +25,10 @@ Regeneration checks the new scripts before replacing the old ones. Schedule-only
 
 ## backup history
 
+Run `python3 backup_status.py --watch` for running, due, scheduled and manual jobs, with last success and next run. Leave off `--watch` for a single view. Progress and ETA appear when the copy tool can estimate them; regenerate the scripts for rclone and restic progress. Due jobs are eligible, not a promise that their drives are connected.
+
+The scheduler doesn't request a shutdown inhibitor. If it receives a stop signal during a copy, it stops the copy and leaves the job due for a later run. Don't wait on a backup before shutting down.
+
 Run `bash monitor_log.sh` for a summary of scheduled runs, failures by destination, and file errors reported more than once. Not every backup tool error names a file. The history stays local in `irrelevant/`, keeps up to 2,000 runs from the last 30 days, and drops old entries when a run is recorded or the report is opened. It saves a short error excerpt, not transfer progress.
 
 New cron entries no longer write `cron_output.log`. If you already have a cron entry, use `crontab -e` to replace its `>> .../cron_output.log 2>&1` with `>/dev/null 2>&1`. Old logs are not deleted by this change. Regenerate the scripts so the report knows the job destinations.
