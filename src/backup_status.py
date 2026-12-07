@@ -116,6 +116,21 @@ def elapsed(seconds):
     return f'{hours}h {minutes:02}m' if hours else f'{minutes}m {seconds:02}s' if minutes else f'{seconds}s'
 
 
+def missing_progress(folder):
+    try:
+        script = (folder / 'copy.sh').read_text()
+    except (OSError, UnicodeError):
+        return 'no progress sample yet'
+    lines = script.splitlines()
+    mode = lines[1].removeprefix('# ').strip() if len(lines) > 1 else ''
+    option = {'restic_basic': 'RESTIC_PROGRESS_FPS=', 'rsync_basic': '--info=progress2',
+              'rsync_remote': '--info=progress2', 'rclone_basic': '--stats-one-line',
+              'rclone_remote': '--stats-one-line'}.get(mode)
+    if option and option not in script:
+        return 'progress not enabled in this script'
+    return 'no progress sample yet'
+
+
 def running_progress(folder, now):
     path = folder / 'progress.kf'
     try:
@@ -125,7 +140,7 @@ def running_progress(folder, now):
         os.kill(pid, 0)
         detail = f'{elapsed(now - started)} elapsed'
         if percent is None:
-            return detail + ' · waiting for progress', None, None
+            return detail + ' · ' + missing_progress(folder), None, None
         if not isinstance(percent, int) or not 0 <= percent <= 100:
             return detail + ' · progress unavailable', None, None
         age = max(0, now - updated)
@@ -139,7 +154,7 @@ def running_progress(folder, now):
             eta = None
         return detail, percent, eta
     except (OSError, ValueError, TypeError):
-        return 'waiting for progress (no sample from this run)', None, None
+        return missing_progress(folder), None, None
 
 
 def running_detail(folder, now):

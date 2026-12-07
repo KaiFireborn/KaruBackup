@@ -181,18 +181,18 @@ PlasmoidItem {
                     RowLayout {
                         Layout.fillWidth: true
                         visible: row.job.state === "Running" && row.job.percent !== null
-                        Controls.ProgressBar {
+                        Rectangle {
+                            id: track
                             Layout.fillWidth: true
-                            to: 100
-                            value: row.job.percent ?? 0
-                            contentItem: Item {
-                                implicitHeight: 5
-                                Rectangle {
-                                    width: parent.width * (row.job.percent ?? 0) / 100
-                                    height: parent.height
-                                    radius: height / 2
-                                    color: row.stateColor
-                                }
+                            Layout.preferredHeight: 4
+                            Layout.maximumHeight: 4
+                            radius: 2
+                            color: Qt.rgba(row.stateColor.r, row.stateColor.g, row.stateColor.b, 0.22)
+                            Rectangle {
+                                width: track.width * (row.job.percent ?? 0) / 100
+                                height: track.height
+                                radius: track.radius
+                                color: row.stateColor
                             }
                         }
                         Controls.Label {

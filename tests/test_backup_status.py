@@ -110,7 +110,16 @@ class StatusTests(unittest.TestCase):
                       redirect_stdout(StringIO()) as out):
                     status.show_status()
                 self.assertIn('Running (1)', out.getvalue())
-                self.assertIn('waiting for progress', out.getvalue())
+                self.assertIn('no progress sample yet', out.getvalue())
+
+    def test_running_job_distinguishes_old_scripts_from_missing_samples(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            script = folder / 'copy.sh'
+            script.write_text('#!/bin/bash\n# restic_basic\nrestic backup /source\n')
+            self.assertEqual(status.running_detail(folder, 160), 'progress not enabled in this script')
+            script.write_text('#!/bin/bash\n# restic_basic\nRESTIC_PROGRESS_FPS=1 restic --json backup /source\n')
+            self.assertEqual(status.running_detail(folder, 160), 'no progress sample yet')
 
     def test_old_sample_does_not_show_an_eta(self):
         with TemporaryDirectory() as tmp:
