@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "org.karubackup.status",
+        "Name": "KaruBackup Status",
+        "Description": "Read-only backup job status",
+        "Icon": "document-save",
+        "Category": "System Information",
+        "License": "GPL-3.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
