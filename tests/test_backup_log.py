@@ -1,3 +1,4 @@
+import importlib
 import sqlite3
 import sys
 import unittest
@@ -7,7 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import backup_log
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".src"))
+
+backup_log = importlib.import_module("backup_log")
 
 
 class BackupLogTests(unittest.TestCase):

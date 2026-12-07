@@ -5,7 +5,7 @@ Python scripts to automatically generate scheduled backup .sh jobs from a jsonc 
 Requires `python3` (with `pip`) and `cronie` (or alternatives for crontab -e) installed. You can enable cronie via `sudo systemctl enable --now cronie`
 
 ## Instructions
-Ajust `jobs.jsonc` (according to the schema specified) and (re-)run `./start_generate.sh`. This will execute `./initial_setup.sh` if needed (to potentially install dependencies and ajust crontab to periodically execute `./run_overdue_backups.py`) and then `./generate_jobs_from_json.py`, which creates all scripts necessary for your jobs in `./generated/`. 
+Edit `jobs.jsonc` and run `./start_generate.sh`. It runs `./initial_setup.sh` if needed, then generates the job scripts in `generated/`.
 
 ## Documentation
 
@@ -13,11 +13,11 @@ Ajust `jobs.jsonc` (according to the schema specified) and (re-)run `./start_gen
 
 ### Explanations:
 - `jobs.jsonc` - main config. See `schema.json`.
-- `generate_jobs_from_json.py` - generates jobs 
+- `.src/` - generator, scheduler, reporting code and verification template.
 generated - the folder with generated job scripts and timestamp files. Do not alter since it's being overwritten anyway, but feel free to check the scripts. Perhaps something can be done better...
-- `run_overdue_backups.py` - checks every job in `generated`, and runs it if it's overdue according to the jobs config. 
+- `run_overdue_backups.py` - launcher for existing cron entries.
 - `initial_setup.sh` - RUN THIS FILE FIRST (only needed once). Sets up a cron job that triggers the above script every 10 minutes (you can alter the interval, but it should't be shorter than your job intervals - otherwise the jobs won't be on time)
-- `./start_generate.sh` - runs `./generate_jobs_from_json.py` and `./initial_setup.sh` if not run before.
+- `./start_generate.sh` - generates jobs and runs `./initial_setup.sh` if needed.
 
 The scheduler skips a job that's already running. A failed copy is logged and sends a desktop notification if available, then waits one job interval. A missing mount leaves the job due so it can catch up on the next check. Exit code `75` is reserved for missing mounts. Regenerate existing scripts to pick up this behavior. Don't run `copy.sh` by hand while the same job is running from cron.
 
@@ -25,7 +25,7 @@ Regeneration checks the new scripts before replacing the old ones. Schedule-only
 
 ## backup history
 
-Run `python3 backup_status.py --watch` for running, due, scheduled and manual jobs, with last success and next run. Leave off `--watch` for a single view. Progress and ETA appear when the copy tool can estimate them; regenerate the scripts for rclone and restic progress. Due jobs are eligible, not a promise that their drives are connected.
+Run `./backup_status_watch.sh` for running, due, scheduled and manual jobs, with last success and next run. For a single view, run `python3 .src/backup_status.py`. Progress and ETA appear when the copy tool can estimate them; regenerate the scripts for rclone and restic progress. Due jobs are eligible, not a promise that their drives are connected.
 
 The scheduler doesn't request a shutdown inhibitor. If it receives a stop signal during a copy, it stops the copy and leaves the job due for a later run. Don't wait on a backup before shutting down.
 

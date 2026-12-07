@@ -199,7 +199,7 @@ fi
 exit 2'''
             else:
                 check_command = 'echo "no check for custom jobs" >&2; exit 2'
-            with open("templates/verify.sh", "r") as infile:
+            with (Path(__file__).resolve().parent / "templates/verify.sh").open() as infile:
                 script = infile.read().format(
                     source_dir=fixPath(source_dir),
                     remote_dir=fixPath(remote_dir),

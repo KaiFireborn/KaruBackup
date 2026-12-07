@@ -1,4 +1,5 @@
 import fcntl
+import importlib
 import json
 import os
 import shutil
@@ -9,9 +10,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from generate_jobs_from_json import generate_job_files, processJob
-
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / ".src"
+sys.path.insert(0, str(SRC))
+
+generator = importlib.import_module("generate_jobs_from_json")
+generate_job_files = generator.generate_job_files
+processJob = generator.processJob
 
 
 class JobTests(unittest.TestCase):
@@ -21,7 +26,7 @@ class JobTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.root)
-        shutil.copytree(ROOT / "templates", "templates")
+
         self.source = self.root / "source's files"
         self.source.mkdir()
         (self.source / "notes").write_text("backup me")
@@ -229,7 +234,7 @@ class JobTests(unittest.TestCase):
         for _ in range(2):
             self.runOverdue()
             (self.generated / "last_attempt.kf").write_text("0")
-        report = subprocess.check_output([sys.executable, ROOT / "backup_log.py"], text=True)
+        report = subprocess.check_output([sys.executable, SRC / "backup_log.py"], text=True)
         self.assertIn("test-job", report)
         self.assertIn(str(self.destination) + "/", report)
         self.assertIn("2 failures", report)
@@ -310,7 +315,7 @@ class JobTests(unittest.TestCase):
                 while not Path("running").exists() and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertTrue(Path("running").exists())
-                report = subprocess.check_output([sys.executable, ROOT / "backup_status.py"], text=True)
+                report = subprocess.check_output([sys.executable, SRC / "backup_status.py"], text=True)
                 self.assertIn("Running (1)", report)
                 scheduler.terminate()
                 self.assertEqual(scheduler.wait(timeout=4), 0)
