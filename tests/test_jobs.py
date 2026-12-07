@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / ".src"
+SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
 generator = importlib.import_module("generate_jobs_from_json")

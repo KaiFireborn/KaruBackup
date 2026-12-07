@@ -13,7 +13,7 @@ Edit `jobs.jsonc` and run `./start_generate.sh`. It runs `./initial_setup.sh` if
 
 ### Explanations:
 - `jobs.jsonc` - main config. See `schema.json`.
-- `.src/` - generator, scheduler, reporting code and verification template.
+- `src/` - generator, scheduler, reporting code and verification template.
 generated - the folder with generated job scripts and timestamp files. Do not alter since it's being overwritten anyway, but feel free to check the scripts. Perhaps something can be done better...
 - `run_overdue_backups.py` - launcher for existing cron entries.
 - `initial_setup.sh` - RUN THIS FILE FIRST (only needed once). Sets up a cron job that triggers the above script every 10 minutes (you can alter the interval, but it should't be shorter than your job intervals - otherwise the jobs won't be on time)
@@ -25,7 +25,7 @@ Regeneration checks the new scripts before replacing the old ones. Schedule-only
 
 ## backup history
 
-Run `./backup_status_watch.sh` for running, due, scheduled and manual jobs, with last success and next run. For a single view, run `python3 .src/backup_status.py`. Progress and ETA appear when the copy tool can estimate them; regenerate the scripts for rclone and restic progress. Due jobs are eligible, not a promise that their drives are connected.
+Run `./watch_backup_status.sh` for running, due, scheduled and manual jobs, with last success and next run. For a single view, run `python3 src/backup_status.py`. Progress and ETA appear when the copy tool can estimate them; regenerate the scripts for rclone and restic progress. Due jobs are eligible, not a promise that their drives are connected.
 
 The scheduler doesn't request a shutdown inhibitor. If it receives a stop signal during a copy, it stops the copy and leaves the job due for a later run. Don't wait on a backup before shutting down.
 
