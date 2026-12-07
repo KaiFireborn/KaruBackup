@@ -19,6 +19,8 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 - `initial_setup.sh` - RUN THIS FILE FIRST (only needed once). Sets up a cron job that triggers the above script every 10 minutes (you can alter the interval, but it should't be shorter than your job intervals - otherwise the jobs won't be on time)
 - `./start_generate.sh` - runs `./generate_jobs_from_json.py` and `./initial_setup.sh` if not run before.
 
+The scheduler skips a job that's already running. A failed copy is logged and sends a desktop notification if available, then waits one job interval. A missing mount leaves the job due so it can catch up on the next check. Exit code `75` is reserved for missing mounts. Regenerate existing scripts to pick up this behavior. Don't run `copy.sh` by hand while the same job is running from cron.
+
 ## restic
 
 Install `restic` and add a separate job with `"style": {"mode": "restic_basic", "password_file": "/path/to/password-file"}`. Keep the password in that file, not in `jobs.jsonc`. Give the file mode `600` and keep it outside the source. Keep a separate copy of the password: without it you can't restore.

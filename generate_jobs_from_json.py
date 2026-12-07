@@ -339,14 +339,21 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus
 
     def generateMountpointChecks(check_source, check_dest, status=1):
         result = ""
-        template = """if ! mountpoint -q "${type_uc}_MOUNT"; then
-    echo "{type_lc} is not mounted: ${type_uc}_MOUNT" >&2
-    exit {status}
+        template = """if mountpoint -q -- "${type_uc}_MOUNT"; then
+    :
+else
+    mount_status=$?
+    if [ "$mount_status" -eq 32 ] || {{ [ "$mount_status" -eq 1 ] && [ ! -e "${type_uc}_MOUNT" ] && [ -x "$(dirname -- "${type_uc}_MOUNT")" ]; }}; then
+        echo "{type_lc} is not mounted: ${type_uc}_MOUNT" >&2
+        exit {status}
+    fi
+    echo "could not check {type_lc} mount: ${type_uc}_MOUNT" >&2
+    exit {error_status}
 fi\n"""
         if check_source:
-            result += template.format(type_lc="source", type_uc="SOURCE", status=status)
+            result += template.format(type_lc="source", type_uc="SOURCE", status=status, error_status=2 if status == 2 else 1)
         if check_dest:
-            result += template.format(type_lc="destination", type_uc="DEST", status=status)
+            result += template.format(type_lc="destination", type_uc="DEST", status=status, error_status=2 if status == 2 else 1)
         return result
 
     def generateCopyJob(
@@ -391,11 +398,11 @@ mkdir -p "$LOG_DIR"
 echo "${{YW}}-=- STARTING SYNC JOB -=-${{NC}}"
 START_TIME=$(date +%s)
 
-{generateNotificationCommand(style_data["mode"], "$JOB_NAME started. From $SOURCE_DIR to $DEST_DIR")}
 {checkCommand(precommand)}
 {'echo "${YW}-=- Precommand ran.${NC}"' if precommand else ""}
 
-{generateMountpointChecks(check_source, check_remote)}
+{generateMountpointChecks(check_source, check_remote, 75)}
+{generateNotificationCommand(style_data["mode"], "$JOB_NAME started. From $SOURCE_DIR to $DEST_DIR")}
 if [[ "${{SOURCE_DIR%%/*}}" != *:* && -f "${{SOURCE_DIR}}.karubackup_ignore.txt" ]]; then
     cat "${{SOURCE_DIR}}.karubackup_ignore.txt" > "$EXCLUDE_FILE_INFERRED"
 else

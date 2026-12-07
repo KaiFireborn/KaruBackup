@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shutil
@@ -156,6 +157,68 @@ class JobTests(unittest.TestCase):
         marker.write_text(str(int((self.root / "bin").stat().st_mtime)))
         self.assertIn("Not overdue", self.runOverdue().stdout)
         self.assertFalse((self.root / "ran").exists())
+
+    def test_failed_backup_waits_until_next_interval_and_notifies(self):
+        self.job["style"] = {"mode": "custom", "main_command": "echo tried >> attempts; false"}
+        (self.root / "bin" / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> notices\n')
+        processJob("test-job", self.job)
+        self.runOverdue()
+        self.runOverdue()
+        self.assertEqual((self.root / "attempts").read_text().splitlines(), ["tried"])
+        self.assertIn("test-job failed", (self.root / "notices").read_text())
+        self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
+        (self.generated / "last_attempt.kf").write_text("0")
+        self.runOverdue()
+        self.assertEqual((self.root / "attempts").read_text().splitlines(), ["tried", "tried"])
+
+    def test_missing_drive_can_catch_up_on_next_check(self):
+        mountpoint = self.root / "bin" / "mountpoint"
+        mountpoint.write_text('#!/bin/sh\ntest -f connected || exit 32\n')
+        mountpoint.chmod(0o700)
+        self.job["remote"]["check_if_mounted"] = True
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+        self.runOverdue()
+        self.assertFalse((self.root / "copied").exists())
+        self.assertFalse((self.generated / "last_attempt.kf").exists())
+        (self.root / "connected").touch()
+        self.runOverdue()
+        self.assertTrue((self.root / "copied").exists())
+
+    def test_mount_check_error_is_a_failed_attempt(self):
+        mountpoint = self.root / "bin" / "mountpoint"
+        mountpoint.write_text('#!/bin/sh\necho "permission denied" >&2\nexit 1\n')
+        mountpoint.chmod(0o700)
+        self.job["remote"]["check_if_mounted"] = True
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+        result = self.runOverdue()
+        self.assertIn("permission denied", result.stderr)
+        self.assertFalse((self.root / "copied").exists())
+        self.assertTrue((self.generated / "last_attempt.kf").exists())
+
+    def test_background_hook_does_not_hold_scheduler_lock(self):
+        self.job["precommand"] = 'sleep 20 >/dev/null 2>&1 & echo $! > helper-pid'
+        self.job["style"] = {"mode": "custom", "main_command": "false"}
+        processJob("test-job", self.job)
+        self.runOverdue()
+        pid = int((self.root / "helper-pid").read_text())
+        try:
+            with (self.generated / "copy.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.kill(pid, 15)
+
+    def test_running_copy_blocks_a_second_copy(self):
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+        with (self.generated / "copy.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.runOverdue()
+            self.assertFalse((self.root / "copied").exists())
+            self.assertFalse((self.generated / "last_attempt.kf").exists())
+        self.runOverdue()
+        self.assertTrue((self.root / "copied").exists())
 
     def verifyJob(self):
         return subprocess.run(
