@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # --- Configuration (Populated via Python F-String) ---
-SRC="{source_dir}"
-DST="{remote_dir}"
-EXCLUDE_FILE="{exclude_file}"
+SRC={source_dir}
+DST={remote_dir}
+EXCLUDE_FILE="$(dirname "$0")/excluded_dirs.txt"
 
 # Track if we encounter any critical issues
 EXIT_STATUS=0

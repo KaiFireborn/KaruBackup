@@ -31,11 +31,8 @@ for job in os.listdir(base_dir):
 
         if exec_interval + last_execution < current_timestamp:
             print("\tOverdue!")
-            scripts_to_execute = ["copy.sh", "remember_current_timestamp.sh"]
-            for script in scripts_to_execute:
-                script_path = os.path.join(os.path.join(subfolder_path, script))
-                if os.path.exists(script_path):
-                    subprocess.run([script_path], check=True)
+            for script in ("copy.sh", "remember_current_timestamp.sh"):
+                subprocess.run([os.path.join(subfolder_path, script)], check=True)
             print("\tJob scripts ran.")
         else:
             print("\tNot overdue.")

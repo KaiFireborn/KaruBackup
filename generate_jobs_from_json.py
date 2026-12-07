@@ -1,6 +1,7 @@
 import json5
 import subprocess
 import os
+import shlex
 import shutil
 import traceback
 
@@ -54,14 +55,14 @@ def getDirWeight(
 
 
 def fixPath(path):
-    return path.replace(" ", "\\ ")
+    return shlex.quote(path)
 
 
 def processJob(title, job):
     def processSource(source_dict):
-        source_mountpoint = fixPath(source_dict["mountpoint"])
+        source_mountpoint = source_dict["mountpoint"]
         check_source = source_dict["check_if_mounted"]
-        source_dir = source_mountpoint + fixPath(source_dict["path_from_mountpoint"])
+        source_dir = source_mountpoint + source_dict["path_from_mountpoint"]
 
         if source_dir[-1] != "/":
             source_dir += "/"
@@ -74,20 +75,20 @@ def processJob(title, job):
             excluded  # + (all_dirs in root - included) # TODO: handle this
         )
         os.makedirs(f"./generated/{title}", exist_ok=True)
-        excluded_dirs_file_abs_path = writeTextToFile(
+        writeTextToFile(
             f"./generated/{title}/excluded_dirs.txt", "\n".join(excluded_dirs_total)
         )
 
         if "~" in source_dir:
             warn("Don't use ~ instead of /home/username/ in jobs.jsonc!", abort=True)
-        return source_dir, source_mountpoint, check_source, excluded_dirs_file_abs_path
+        return source_dir, source_mountpoint, check_source
 
     def processRemote(remote_dict, style, job_name, category):
-        remote_mountpoint = fixPath(remote_dict["mountpoint"])
+        remote_mountpoint = remote_dict["mountpoint"]
         check_remote = remote_dict["check_if_mounted"]
         remote_dir = (
             remote_mountpoint
-            + fixPath(remote_dict["path_from_mountpoint"])
+            + remote_dict["path_from_mountpoint"]
             + category
             + "/"
             + job_name
@@ -148,13 +149,12 @@ def processJob(title, job):
     def generateVerificationFiles(source_dir, remote_dir, job_name):
         generated_folder = f"./generated/{job_name}/"
         os.makedirs(generated_folder, exist_ok=True)
-        exclude_file = generated_folder + "excluded_dirs.txt"
+
         with open("templates/verify.sh", "r") as infile:
             script = infile.read().format(
-                source_dir=source_dir,
-                remote_dir=remote_dir,
+                source_dir=fixPath(source_dir),
+                remote_dir=fixPath(remote_dir),
                 job_name=job_name,
-                exclude_file=exclude_file,
             )
 
         verification_script_name = "verify.sh"
@@ -170,7 +170,7 @@ def processJob(title, job):
 
         timemark_marker_filename = "last_executed_on.kf"
         timemark_content = f"""#!/bin/sh
-date +%s > {generated_folder}{timemark_marker_filename}
+date +%s > "$(dirname "$0")/{timemark_marker_filename}"
         """
         timemark_script_filename = "remember_current_timestamp.sh"
         writeTextToFile(generated_folder + timemark_script_filename, timemark_content)
@@ -185,28 +185,42 @@ date +%s > {generated_folder}{timemark_marker_filename}
         interval_filename = "exec_every_n_sec.kf"
         writeTextToFile(generated_folder + interval_filename, interval_content)
 
-    def generateMainCommand(style_data, excluded_dirs_abs_path, source_dir, remote_dir):
+    def generateMainCommand(style_data, source_dir, remote_dir):
         if style_data["mode"] == "rsync_basic":
             return """
-mkdir -p "$DEST_DIR
-rsync -a --delete --info=progress2 --stats --exclude-from=$EXCLUDE_FILE --exclude-from=$EXCLUDE_FILE_INFERRED "$SOURCE_DIR" "$DEST_DIR"
-"""  # TODO: add that mkdir to other modes as well
+if [[ "$DEST_DIR" == /* ]]; then
+    mkdir -p "$DEST_DIR"
+fi
+rsync -a --delete --info=progress2 --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
+"""
         elif style_data["mode"] == "rclone_basic":
-            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links -P --exclude-from $EXCLUDE_FILE --exclude-from $EXCLUDE_FILE_INFERRED --log-level WARNING"""
+            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links -P --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level WARNING"""
         elif style_data["mode"] == "restic_basic":
             raise NotImplementedError  # TODO
         elif (
             style_data["mode"] == "custom"
         ):  # FIXME: this behavior not really needed anymore
-            custom_command = style_data["main_command"].format(
-                excluded_dirs_abs_path=excluded_dirs_abs_path,
-                source_dir=source_dir,
-                remote_dir=remote_dir,
+            # Keep the original substitution rules for existing custom commands.
+            return style_data["main_command"].format(
+                excluded_dirs_abs_path=os.path.abspath(f"./generated/{title}/excluded_dirs.txt"),
+                source_dir=source_dir.replace(" ", "\\ "),
+                remote_dir=remote_dir.replace(" ", "\\ "),
             )
-            return custom_command
+
+    def checkCommand(command):
+        if not command.strip():
+            return ""
+        return f"""{{
+:
+{command}
+}}
+status=$?
+if [ "$status" -ne 0 ]; then
+    exit "$status"
+fi"""
 
     def generateNotificationCommand(kind, content):
-        return f"""notify-send -a "{APP_NAME}" -t 5100 "{APP_NAME} - {kind}" "{content}" """
+        return f"""notify-send -a "{APP_NAME}" -t 5100 "{APP_NAME} - {kind}" "{content}" || true"""
 
     def getEnvVariablesForNotifs():
         return f"""# formatting
@@ -243,46 +257,50 @@ fi\n"""
         maincommand,
         postcommand,
         style_data,
-        excluded_dirs_abs_path,
     ):
         script = f"""#!/bin/bash
 # {style_data["mode"]}
+set -e
 
 {getEnvVariablesForNotifs()}
 
-echo "-=- {description}"
+echo {fixPath(f"-=- {description}")}
 
 #params
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 LOG_DIR="$SCRIPT_DIR/logs"
-LOG_FILE="$LOG_DIR/{job_name}.log"
+JOB_NAME={fixPath(job_name)}
+LOG_FILE="$LOG_DIR/$JOB_NAME.log"
 
-SOURCE_MOUNT={source_mountpoint}
-DEST_MOUNT={remote_mountpoint}
-SOURCE_DIR={source_dir}
-DEST_DIR={remote_dir}
-EXCLUDE_FILE={excluded_dirs_abs_path} # by job
+SOURCE_MOUNT={fixPath(source_mountpoint)}
+DEST_MOUNT={fixPath(remote_mountpoint)}
+SOURCE_DIR={fixPath(source_dir)}
+DEST_DIR={fixPath(remote_dir)}
+EXCLUDE_FILE="$SCRIPT_DIR/excluded_dirs.txt" # by job
 EXCLUDE_FILE_INFERRED="$SCRIPT_DIR/excluded_dirs_inferred.txt"
 
 mkdir -p "$LOG_DIR"
-cat "${{SOURCE_DIR}}.karubackup_ignore.txt" 2>/dev/null > "$EXCLUDE_FILE_INFERRED"
-
-{generateMountpointChecks(check_source, check_remote)}
 
 #job
 echo "${{YW}}-=- STARTING SYNC JOB -=-${{NC}}"
 START_TIME=$(date +%s)
 
-{generateNotificationCommand(style_data["mode"], f"{job_name} started. From $SOURCE_DIR to $DEST_DIR")}
-{precommand}
-{'printf "${{YW}}-=- Precommand ran.${{NC}}"' if postcommand != "" else ""}
+{generateNotificationCommand(style_data["mode"], "$JOB_NAME started. From $SOURCE_DIR to $DEST_DIR")}
+{checkCommand(precommand)}
+{'echo "${YW}-=- Precommand ran.${NC}"' if precommand else ""}
 
-{maincommand}
+{generateMountpointChecks(check_source, check_remote)}
+if [[ "${{SOURCE_DIR%%/*}}" != *:* && -f "${{SOURCE_DIR}}.karubackup_ignore.txt" ]]; then
+    cat "${{SOURCE_DIR}}.karubackup_ignore.txt" > "$EXCLUDE_FILE_INFERRED"
+else
+    : > "$EXCLUDE_FILE_INFERRED"
+fi
+
+{checkCommand(maincommand)}
 echo "${{YW}}-=- Maincommand ran.${{NC}}"
 
-{postcommand}
-{'printf "${{YW}}-=- Postcommand ran.${{NC}}"' if postcommand != "" else ""}
-# TODO: potential error check
+{checkCommand(postcommand)}
+{'echo "${YW}-=- Postcommand ran.${NC}"' if postcommand else ""}
 
 # calculate time elapsed
 END_TIME=$(date +%s)
@@ -291,7 +309,7 @@ MIN=$((DURATION / 60))
 SEC=$((DURATION % 60))
 echo ""
 echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
-{generateNotificationCommand(style_data["mode"], f"{job_name} finished in $MIN min $SEC sec")}
+{generateNotificationCommand(style_data["mode"], "$JOB_NAME finished in $MIN min $SEC sec")}
         """  # TODO: improve final notification with number of copied files and so on
         # precommand; match style: rsync from source to remote recursive, minimal, progress
         os.makedirs(f"./generated/{job_name}/", exist_ok=True)
@@ -303,16 +321,12 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
     description = processDescription(job["description"], category)
     style_data = processStyle(job["style"])
 
-    source_dir, source_mountpoint, check_source, excluded_dirs_abs_path = processSource(
-        job["source"]
-    )
+    source_dir, source_mountpoint, check_source = processSource(job["source"])
     remote_dir, remote_mountpoint, check_remote = processRemote(
         job["remote"], style_data, title, category
     )
     precommand = processPrecommand(job["precommand"])
-    maincommand = generateMainCommand(
-        style_data, excluded_dirs_abs_path, source_dir, remote_dir
-    )
+    maincommand = generateMainCommand(style_data, source_dir, remote_dir)
     postcommand = processPostcommand(job["postcommand"])
     manual_only, on_update, interval = processTrigger(job["trigger"])
     generateCopyJob(
@@ -329,7 +343,6 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
         maincommand,
         postcommand,
         style_data,
-        excluded_dirs_abs_path,
     )
     generateTimerHelperFiles(title, manual_only, on_update, interval)
     generateVerificationFiles(source_dir, remote_dir, title)
