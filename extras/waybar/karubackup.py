@@ -115,7 +115,8 @@ def render(jobs):
             text += ' …'
         else:
             filled = 5 if percent == 100 else min(4, (percent + 10) // 20)
-            text = f"{'━' * filled}{'─' * (5 - filled)} {percent}%"
+            completed = f'<span foreground="#ffd400">{"━" * filled}</span>' if filled else ''
+            text = f"{completed}{'─' * (5 - filled)} {percent}%"
         if len(running) > 1:
             text += f' +{len(running) - 1}'
     return {'text': text, 'tooltip': html.escape('KaruBackup\n' + status_lines(jobs, limit=8), quote=False),
