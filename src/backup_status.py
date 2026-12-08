@@ -196,10 +196,12 @@ def collect_status(jobs_dir):
             success = int((folder / 'last_executed_on.kf').read_text())
             candidate = folder / 'last_attempt.kf'
             attempt = int(candidate.read_text()) if candidate.exists() else 0
-        except (OSError, ValueError):
+            detail = 'last success ' + (datetime.fromtimestamp(success).strftime('%b %d %H:%M') if success else 'never')
+            due = max(attempt, success) + interval
+            next_run = datetime.fromtimestamp(due).strftime('%b %d %H:%M') if due > now else ''
+            short_target = short_destination(folder, target)
+        except (OSError, ValueError, OverflowError):
             continue
-        detail = 'last success ' + (datetime.fromtimestamp(success).strftime('%b %d %H:%M') if success else 'never')
-        due = max(attempt, success) + interval
         if is_running(folder, locks):
             state = 'Running'
             detail, job['percent'], job['eta'] = running_progress(folder, now)
@@ -209,8 +211,8 @@ def collect_status(jobs_dir):
             state = 'Due'
         else:
             state = 'Retry later' if attempt > success else 'Scheduled'
-            detail += ' · next ' + datetime.fromtimestamp(due).strftime('%b %d %H:%M')
-        job.update(destination=terminal_text(target), target=terminal_text(short_destination(folder, target)),
+            detail += ' · next ' + next_run
+        job.update(destination=terminal_text(target), target=terminal_text(short_target),
                    state=state, detail=detail, due=due if state in ('Due', 'Scheduled', 'Retry later') else None)
     order = {state: index for index, state in enumerate(COLORS)}
     jobs.sort(key=lambda job: (order[job['state']], job.get('due') or 0, job['name'].casefold()))

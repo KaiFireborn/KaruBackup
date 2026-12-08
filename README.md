@@ -21,3 +21,8 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 With `notify-send` and an active desktop session, KaruBackup shows one result per completed backup, not a start popup. Success shows the job and elapsed time; failure is marked urgent and points to `./monitor_log.sh` for scheduled runs or terminal output for manual runs. Missing required mounts do not send popups. Use `./watch_backup_status.sh` for progress.
 
 Regenerate existing job scripts while backups are idle to pick up this change. Changing generated scripts can reset their last-run markers, so jobs may be due on the next scheduler check.
+
+### Desktop widgets
+
+- [KDE Plasma widget](extras/kde/org.karubackup.status)
+- [Waybar module](extras/waybar/README.md): compact live progress, hover details, and an optional click popup.

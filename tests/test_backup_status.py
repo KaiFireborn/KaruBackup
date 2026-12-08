@@ -16,6 +16,20 @@ status = importlib.import_module('backup_status')
 
 
 class StatusTests(unittest.TestCase):
+    def test_malformed_metadata_does_not_hide_other_jobs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('healthy', 'bad-time', 'bad-target'):
+                job = root / name
+                job.mkdir()
+                for file, text in {'copy.sh': '', 'destination.kf': '/backup/',
+                                   'exec_every_n_sec.kf': '3600', 'last_executed_on.kf': '0'}.items():
+                    (job / file).write_text(text)
+            (root / 'bad-time/last_executed_on.kf').write_text('9' * 30)
+            (root / 'bad-target/destination_base.kf').write_bytes(b'\xff')
+            self.assertEqual({job['name']: job['state'] for job in status.collect_status(root)['jobs']},
+                             {'healthy': 'Due', 'bad-time': 'Unavailable', 'bad-target': 'Unavailable'})
+
     def test_job_columns_align_and_only_running_progress_is_colored(self):
         jobs = [{'name': '日本語', 'kind': 'restic', 'state': 'Running', 'percent': 50, 'detail': 'first detail', 'destination': '/backup/', 'target': 'Expansion'},
                 {'name': 'plain_copy', 'kind': 'naive rsync', 'state': 'Due', 'percent': None, 'detail': 'second detail', 'destination': ''}]
