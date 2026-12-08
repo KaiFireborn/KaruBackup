@@ -36,13 +36,15 @@ class WaybarTests(unittest.TestCase):
     def test_popup_is_a_one_shot_status_report(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            zenity = root / 'zenity'
-            zenity.write_text('#!/bin/sh\ncat\n')
-            zenity.chmod(0o700)
+            notifier = root / 'notify-send'
+            notifier.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            notifier.chmod(0o700)
             result = subprocess.run([sys.executable, MODULE, '--checkout', root, '--popup'],
                                     env=dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}'),
                                     check=True, capture_output=True, text=True, timeout=3)
-            self.assertEqual(result.stdout, 'KaruBackup\nNo generated jobs\n')
+            self.assertEqual(result.stdout.splitlines(),
+                             ['-a', 'KaruBackup', '-u', 'low', '-t', '4000', '--',
+                              'KaruBackup', 'No generated jobs'])
 
     def test_stream_tracks_progress_and_regeneration(self):
         with TemporaryDirectory() as tmp:
@@ -82,11 +84,11 @@ class WaybarTests(unittest.TestCase):
                     self.assertFalse(select.select([output], [], [], 0.15)[0])
                     with (job / 'copy.lock').open('w') as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX)
-                        for percent in (32, 63):
+                        for percent, bar in ((32, '━━───'), (63, '━━━──')):
                             sample = job / 'progress.tmp'
                             sample.write_text(json.dumps([os.getpid(), int(time.time()), percent, 30]))
                             sample.replace(job / 'progress.kf')
-                            current = frame_matching(lambda event: event['text'] == f'↓ {percent}%')
+                            current = frame_matching(lambda event: event['text'] == f'{bar} {percent}%')
                             self.assertIn('ETA 30s', current['tooltip'])
                         (job / 'progress.kf').unlink()
                     frame_matching(lambda event: event['class'] == 'idle')

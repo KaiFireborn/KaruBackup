@@ -89,17 +89,18 @@ class JobEvents:
         return changed or topology
 
 
-def status_lines(jobs, limit=None):
+def status_lines(jobs, *, limit, show_idle_jobs=True):
     running = [job for job in jobs if job['state'] == 'Running']
-    listed = (running or jobs)[:limit] if limit is not None else jobs
-    lines = ['KaruBackup']
+    listed = (running or (jobs if show_idle_jobs else []))[:limit]
+    lines = []
     for job in listed:
         progress = f" {job['percent']}%" if job['percent'] is not None else ''
         lines.append(f"{job['name']} — {job['state']}{progress} · {job['detail']}")
-    if limit is not None:
-        counts = Counter(job['state'] for job in jobs if job['state'] != 'Running')
-        if counts:
-            lines.append(' · '.join(f'{count} {state.lower()}' for state, count in counts.items()))
+    if len(running) > limit:
+        lines.append(f'+{len(running) - limit} more running')
+    counts = Counter(job['state'] for job in jobs if job['state'] != 'Running')
+    if counts:
+        lines.append(' · '.join(f'{count} {state.lower()}' for state, count in counts.items()))
     if not jobs:
         lines.append('No generated jobs')
     return '\n'.join(lines)
@@ -110,10 +111,14 @@ def render(jobs):
     percent = running[0]['percent'] if running else None
     text = '↓'
     if running:
-        text += f' {percent}%' if percent is not None else ' …'
+        if percent is None:
+            text += ' …'
+        else:
+            filled = 5 if percent == 100 else min(4, (percent + 10) // 20)
+            text = f"{'━' * filled}{'─' * (5 - filled)} {percent}%"
         if len(running) > 1:
             text += f' +{len(running) - 1}'
-    return {'text': text, 'tooltip': html.escape(status_lines(jobs, limit=8), quote=False),
+    return {'text': text, 'tooltip': html.escape('KaruBackup\n' + status_lines(jobs, limit=8), quote=False),
             'class': 'running' if running else 'idle'}
 
 
@@ -145,15 +150,16 @@ def stream(checkout):
 
 
 def popup(checkout):
-    report = status_lines(collect_status(checkout / 'generated')['jobs'])
-    subprocess.run(['zenity', '--text-info', '--title=KaruBackup', '--width=740',
-                    '--height=380', '--filename=/dev/stdin'], input=report + '\n', text=True, check=False)
+    jobs = collect_status(checkout / 'generated')['jobs']
+    body = html.escape(status_lines(jobs, limit=2, show_idle_jobs=False), quote=False)
+    subprocess.run(['notify-send', '-a', 'KaruBackup', '-u', 'low', '-t', '4000',
+                    '--', 'KaruBackup', body], check=False)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkout', type=Path, default=CHECKOUT)
-    parser.add_argument('--popup', action='store_true', help='open a one-shot report in Zenity')
+    parser.add_argument('--popup', action='store_true', help='show a short desktop notification')
     args = parser.parse_args()
     try:
         (popup if args.popup else stream)(args.checkout.resolve())
