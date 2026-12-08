@@ -37,7 +37,7 @@ def parse_progress(line):
     return None
 
 
-def run_copy(command, progress=None):
+def run_copy(command, progress=None, *, env=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
 
@@ -66,7 +66,7 @@ def run_copy(command, progress=None):
                 if match:
                     files.add(match[1][:512])
                     break
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as copy:
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env) as copy:
         assert copy.stdout is not None and copy.stderr is not None
         # A background hook may still have stderr open after the copy exits.
         deadline = None

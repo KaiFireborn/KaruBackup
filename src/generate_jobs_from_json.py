@@ -8,7 +8,6 @@ import fcntl
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-APP_NAME = "KaruBackup"
 ACCEPTED_STYLE_MODES = [
     "custom", "rsync_basic", "rsync_remote", "rclone_basic", "rclone_remote", "restic_basic"
 ]
@@ -333,16 +332,6 @@ if [ "$status" -ne 0 ]; then
     exit "$status"
 fi"""
 
-    def generateNotificationCommand(kind, content):
-        return f"""notify-send -a "{APP_NAME}" -t 5100 "{APP_NAME} - {kind}" "{content}" || true"""
-
-    def getEnvVariablesForNotifs():
-        return f"""# formatting
-YW='\033[1;33m'
-NC='\033[0m'
-export DISPLAY=:0
-export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus
-        """
 
     def generateMountpointChecks(check_source, check_dest, status=1):
         result = ""
@@ -378,11 +367,18 @@ fi\n"""
         postcommand,
         style_data,
     ):
+        notifier = fixPath(str(Path(__file__).resolve().with_name("backup_notifications.py")))
         script = f"""#!/bin/bash
 # {style_data["mode"]}
 set -e
 
-{getEnvVariablesForNotifs()}
+# Keep custom hooks and commands in a separate shell from the manual notifier.
+if [[ "${{KARUBACKUP_SUPERVISED:-}}" != 1 ]]; then
+    exec python3 {notifier} {fixPath(job_name)} "$0" "$@"
+fi
+
+YW='\033[1;33m'
+NC='\033[0m'
 
 echo {fixPath(f"-=- {description}")}
 
@@ -405,7 +401,6 @@ START_TIME=$(date +%s)
 {'echo "${YW}-=- Precommand ran.${NC}"' if precommand else ""}
 
 {generateMountpointChecks(check_source, check_remote, 75)}
-{generateNotificationCommand(style_data["mode"], "$JOB_NAME started. From $SOURCE_DIR to $DEST_DIR")}
 if [[ "${{SOURCE_DIR%%/*}}" != *:* && -f "${{SOURCE_DIR}}.karubackup_ignore.txt" ]]; then
     cat "${{SOURCE_DIR}}.karubackup_ignore.txt" > "$EXCLUDE_FILE_INFERRED"
 else
@@ -425,8 +420,7 @@ MIN=$((DURATION / 60))
 SEC=$((DURATION % 60))
 echo ""
 echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
-{generateNotificationCommand(style_data["mode"], "$JOB_NAME finished in $MIN min $SEC sec")}
-        """  # TODO: improve final notification with number of copied files and so on
+        """
         # precommand; match style: rsync from source to remote recursive, minimal, progress
         os.makedirs(folder, exist_ok=True)
         filename = f"{folder}/copy.sh"

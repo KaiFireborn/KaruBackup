@@ -15,3 +15,9 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 - `run_overdue_backups.py` - checks every job in `generated`, and runs it if it's overdue according to the jobs config. 
 - `initial_setup.sh` - RUN THIS FILE FIRST (only needed once). Sets up a cron job that triggers the above script every 10 minutes (you can alter the interval, but it should't be shorter than your job intervals - otherwise the jobs won't be on time)
 - `./start_generate.sh` - runs `src/generate_jobs_from_json.py` and `./initial_setup.sh` if not run before.
+
+### Desktop notifications
+
+With `notify-send` and an active desktop session, KaruBackup shows one result per completed backup, not a start popup. Success shows the job and elapsed time; failure is marked urgent and points to `./monitor_log.sh` for scheduled runs or terminal output for manual runs. Missing required mounts do not send popups. Use `./watch_backup_status.sh` for progress.
+
+Regenerate existing job scripts while backups are idle to pick up this change. Changing generated scripts can reset their last-run markers, so jobs may be due on the next scheduler check.

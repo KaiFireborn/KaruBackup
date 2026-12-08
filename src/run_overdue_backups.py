@@ -7,6 +7,7 @@ import time
 import subprocess
 
 from backup_log import record_run, run_copy
+from backup_notifications import notify_result
 from backup_status import live_progress
 # run overdue jobs from cron or a timer
 
@@ -41,9 +42,11 @@ def run_job(folder):
                 marker.write(str(int(time.time())))
 
         print("\tOverdue!")
+        started = time.monotonic()
+        env = dict(os.environ, KARUBACKUP_SUPERVISED="1")
         try:
             with live_progress(folder) as update:
-                status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update)
+                status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update, env=env)
         except OSError as e:
             mark_attempt()
             save_history(folder, 1, [str(e)], [])
@@ -58,7 +61,9 @@ def run_job(folder):
             save_history(folder, status, errors, files)
             for line in errors:
                 print(line, file=sys.stderr)
-            raise RuntimeError(f"copy exited with status {status}; see monitor_log.sh")
+            print(f"\tBackup failed (exit {status}); see monitor_log.sh", flush=True)
+            notify_result(os.path.basename(folder), status, time.monotonic() - started, scheduled=True)
+            return
         try:
             subprocess.run([os.path.join(folder, "remember_current_timestamp.sh")], check=True)
         except (OSError, subprocess.CalledProcessError) as e:
@@ -66,6 +71,7 @@ def run_job(folder):
             raise
         save_history(folder, 0, [], [])
         print("\tBackup succeeded.")
+        notify_result(os.path.basename(folder), 0, time.monotonic() - started, scheduled=True)
 
 
 def save_history(folder, status, errors, files):
@@ -90,14 +96,7 @@ def run_overdue():
             run_job(subfolder_path)
         except Exception as e:
             print("\tFail.", e, flush=True)
-            env = os.environ.copy()
-            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
-            try:
-                subprocess.run(
-                    ["notify-send", "-a", "KaruBackup", f"{job} failed", str(e)], env=env, check=False
-                )
-            except OSError:
-                pass
+            notify_result(job, None, 0, scheduled=True)
 
 
 def stop_scheduler(_signum, _frame):

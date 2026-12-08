@@ -67,6 +67,51 @@ class JobTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
 
+    def captureNotices(self):
+        (self.root / "bin" / "notify-send").write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> notices\n'
+        )
+
+    def test_scheduled_success_sends_one_short_result(self):
+        self.captureNotices()
+        self.job["style"] = {"mode": "custom", "main_command": "true"}
+        processJob("test-job", self.job)
+        self.runOverdue()
+        notices = (self.root / "notices").read_text().splitlines()
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("Backup succeeded test-job", notices[0])
+        self.assertNotIn(str(self.root), notices[0])
+
+    def test_manual_failure_sends_one_result_and_preserves_exit_code(self):
+        self.captureNotices()
+        self.job["style"] = {"mode": "custom", "main_command": "true"}
+        self.job["postcommand"] = "exit 9"
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True)
+        self.assertEqual(result.returncode, 9)
+        notices = (self.root / "notices").read_text().splitlines()
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("Backup failed test-job", notices[0])
+        self.assertIn("Exit 9", notices[0])
+
+    def test_manual_exec_failure_still_notifies(self):
+        self.captureNotices()
+        self.job["style"] = {"mode": "custom", "main_command": "exec false"}
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Backup failed test-job", (self.root / "notices").read_text())
+
+    def test_terminated_manual_copy_does_not_report_success(self):
+        self.captureNotices()
+        self.job["style"] = {"mode": "custom", "main_command": 'kill -TERM "$$"'}
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        notices = (self.root / "notices").read_text()
+        self.assertIn("Backup failed test-job", notices)
+        self.assertNotIn("Backup succeeded", notices)
+
     def test_job_allows_omitted_hooks_and_subfolders(self):
         for hook in ("precommand", "postcommand"):
             del self.job[hook]
@@ -165,18 +210,22 @@ class JobTests(unittest.TestCase):
 
     def test_failed_backup_waits_until_next_interval_and_notifies(self):
         self.job["style"] = {"mode": "custom", "main_command": "echo tried >> attempts; false"}
-        (self.root / "bin" / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> notices\n')
+        self.captureNotices()
         processJob("test-job", self.job)
         self.runOverdue()
         self.runOverdue()
         self.assertEqual((self.root / "attempts").read_text().splitlines(), ["tried"])
-        self.assertIn("test-job failed", (self.root / "notices").read_text())
+        notices = (self.root / "notices").read_text().splitlines()
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("Backup failed test-job", notices[0])
+        self.assertIn("monitor_log.sh", notices[0])
         self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
         (self.generated / "last_attempt.kf").write_text("0")
         self.runOverdue()
         self.assertEqual((self.root / "attempts").read_text().splitlines(), ["tried", "tried"])
 
     def test_missing_drive_can_catch_up_on_next_check(self):
+        self.captureNotices()
         mountpoint = self.root / "bin" / "mountpoint"
         mountpoint.write_text('#!/bin/sh\ntest -f connected || exit 32\n')
         mountpoint.chmod(0o700)
@@ -186,6 +235,7 @@ class JobTests(unittest.TestCase):
         self.runOverdue()
         self.assertFalse((self.root / "copied").exists())
         self.assertFalse((self.generated / "last_attempt.kf").exists())
+        self.assertFalse((self.root / "notices").exists())
         (self.root / "connected").touch()
         self.runOverdue()
         self.assertTrue((self.root / "copied").exists())
