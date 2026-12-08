@@ -1,3 +1,6 @@
+import os
+import pty
+import select
 import subprocess
 import sys
 import unittest
@@ -18,3 +21,22 @@ class LayoutTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             result = subprocess.check_output([ROOT / 'watch_backup_status.sh', '--help'], cwd=tmp, text=True)
         self.assertIn('--watch', result)
+
+    def test_watch_quits_on_q_without_enter(self):
+        with TemporaryDirectory() as tmp:
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen([ROOT / 'watch_backup_status.sh', '--jobs-dir', tmp],
+                                      stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as watch:
+                    assert watch.stdout is not None
+                    try:
+                        self.assertTrue(select.select([watch.stdout], [], [], 3)[0])
+                        self.assertIn(b'KaruBackup', watch.stdout.readline())
+                        os.write(master, b'q')
+                        self.assertEqual(watch.wait(timeout=1), 0)
+                    finally:
+                        if watch.poll() is None:
+                            watch.terminate()
+            finally:
+                os.close(master)
+                os.close(slave)
