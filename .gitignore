@@ -7,5 +7,6 @@ cron_output.log
 manual_scripts/
 old/
 .generation.lock
+.dispatcher.lock
 .generated-previous/
 __pycache__/

@@ -30,6 +30,9 @@ The main view uses the same colored groups, columns, and progress bars as the on
 
 ### Long backups and interrupted transfers
 
+- `python3 src/backup_advisor.py` shows recent measured outcomes, last successful duration, and median. Its priority tips are advisory only; it never edits configuration. Older runs do not have measured durations.
+- To opt into parallel scheduling, set `"scheduler": {"max_parallel": 2}` in `jobs.jsonc`. Each job can have `"schedule": {"priority": "short", "resources": ["usb", "judgment"]}`. Give competing jobs the same resource name, including aliases for a shared backend. Untagged jobs and jobs with custom commands or hooks run alone. One slot is reserved for `short` jobs, and only one `bulk` job runs at a time. Overlapping writes and write/read paths are blocked for recognizable endpoints; use shared tags for aliases the scheduler cannot identify. Regenerate after editing. Existing configs default to one slot.
+
 - Run `python3 src/stop_backups.py` to abort in-progress scheduled runs for this checkout, then run `./start_generate.sh` once they exit. The command uses Linux pidfds and `lslocks`; it leaves manual copies, lock files, and future schedules unchanged. An aborted job may run again at the next cron tick.
 - Rsync skips unchanged completed files; remote rsync also uses deltas against existing files. The default does not retain partial files, and local rsync keeps its normal whole-file behavior.
 - Restic starts the backup directly and only tries to initialize after restic reports a missing repository (exit 10, supported by restic 0.17.0 and later). Normal snapshots already reuse stored data; an interrupted run is not a completed snapshot. Rerun against the same repository to reuse data restic successfully saved and indexed.

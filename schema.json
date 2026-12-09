@@ -4,6 +4,11 @@
   "type": "object",
   "required": ["jobs"],
   "properties": {
+    "scheduler": {
+      "type": "object",
+      "properties": {"max_parallel": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1}},
+      "additionalProperties": false
+    },
     "jobs": {
       "type": "object",
       "additionalProperties": {
@@ -20,6 +25,14 @@
           "description": {
             "type": "string",
             "description": "Job's description, will be notified"
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "priority": {"enum": ["short", "normal", "bulk"], "default": "normal"},
+              "resources": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$"}}
+            },
+            "additionalProperties": false
           },
           "category": {
             "type": "string",

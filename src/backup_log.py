@@ -123,7 +123,7 @@ def terminal_text(value):
     return "".join(char if char.isprintable() else repr(char)[1:-1] for char in value)
 
 
-def record_run(folder, status, errors, files):
+def record_run(folder, status, errors, files, *, duration=None, outcome=None):
     folder = Path(folder)
     destination = folder / "destination.kf"
     target = destination.read_text() if destination.is_file() else "unknown destination"
@@ -134,10 +134,20 @@ def record_run(folder, status, errors, files):
     os.close(fd)
     now = int(time.time())
     with closing(sqlite3.connect(HISTORY)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS runs (finished INTEGER, job TEXT, destination TEXT, base TEXT, status INTEGER, errors TEXT, files TEXT)")
-        db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", (
-            now, folder.name, target, group, status, json.dumps(errors), json.dumps(files),
-        ))
+        if outcome not in ('skipped', 'aborted'):
+            db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                now, folder.name, target, group, status, json.dumps(errors), json.dumps(files),
+            ))
+        if duration is not None:
+            # Keep the old runs schema writable by already-running schedulers.
+            db.execute("CREATE TABLE IF NOT EXISTS timings (finished INTEGER, job TEXT, destination TEXT, outcome TEXT, duration REAL)")
+            db.execute("INSERT INTO timings VALUES (?, ?, ?, ?, ?)", (
+                now, folder.name, target, outcome or ('failed' if status else 'success'), duration,
+            ))
+            db.execute("DELETE FROM timings WHERE finished < ?", (now - KEEP_DAYS * 86400,))
+            db.execute("DELETE FROM timings WHERE rowid IN (SELECT rowid FROM timings ORDER BY rowid DESC LIMIT -1 OFFSET ?)", (KEEP_RUNS,))
         prune_runs(db, now)
 
 

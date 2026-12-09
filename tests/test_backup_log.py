@@ -1,5 +1,6 @@
 import importlib
 import sqlite3
+import subprocess
 import sys
 import unittest
 from contextlib import closing, redirect_stdout
@@ -8,12 +9,26 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 
 backup_log = importlib.import_module("backup_log")
 
 
 class BackupLogTests(unittest.TestCase):
+    def test_timing_advisor_keeps_legacy_rows_out_of_duration_samples(self):
+        with TemporaryDirectory() as tmp, patch.object(backup_log, "HISTORY", Path(tmp) / "history.sqlite3"):
+            with closing(sqlite3.connect(backup_log.HISTORY)) as db, db:
+                db.execute('CREATE TABLE runs (finished INTEGER, job TEXT, destination TEXT, base TEXT, status INTEGER, errors TEXT, files TEXT)')
+                db.execute("INSERT INTO runs VALUES (strftime('%s','now'), 'job', 'unknown destination', '', 0, '[]', '[]')")
+            for seconds in (20, 90, 30):
+                backup_log.record_run(Path(tmp) / 'job', 0, [], [], duration=seconds)
+            backup_log.record_run(Path(tmp) / 'job', 1, [], [], duration=1000)
+            result = subprocess.check_output([sys.executable, ROOT / 'src/backup_advisor.py', str(backup_log.HISTORY)], text=True)
+            self.assertIn('median 30s', result)
+            self.assertIn('last 30s', result)
+            self.assertIn('3 measured', result)
+            self.assertIn('consider short priority', result)
     def test_rclone_transfer_stats_are_output_not_errors(self):
         stats = 'Transferred: 1 MiB / 8 MiB, 12%, 500 KiB/s, ETA 14s\nTransferring:\n * image.bin: 12% / 8 MiB, 500 KiB/s, 14s'
         output, progress = [], []

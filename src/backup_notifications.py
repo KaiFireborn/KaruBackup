@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+from backup_schedule import worker_slot
+
 
 def notify_result(job, status, elapsed, *, scheduled=False):
     if status == 0:
@@ -49,7 +51,11 @@ def run_manual(job, script, args):
             except BlockingIOError:
                 print('This backup is already running.', file=sys.stderr)
                 return 1
-            return run_manual_copy(job, script, args)
+            with worker_slot(folder) as admitted:
+                if not admitted:
+                    print('Backup slot or resource busy; try again later.', file=sys.stderr)
+                    return 1
+                return run_manual_copy(job, script, args)
 
 
 def run_manual_copy(job, script, args):

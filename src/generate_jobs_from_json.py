@@ -1,3 +1,4 @@
+import json
 import json5
 import subprocess
 import os
@@ -7,6 +8,8 @@ import shutil
 import fcntl
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from backup_schedule import parallel_limit, schedule
 
 ACCEPTED_STYLE_MODES = [
     "custom", "rsync_basic", "rsync_remote", "rclone_basic", "rclone_remote", "restic_basic"
@@ -461,6 +464,11 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
     generateTimerHelperFiles(manual_only, interval)
     writeTextToFile(f"{folder}/destination.kf", remote_dir)
     writeTextToFile(f"{folder}/destination_base.kf", remote_mountpoint)
+    writeTextToFile(f"{folder}/source.kf", source_dir)
+    data = schedule(job.get('schedule', {}))
+    if style_data['mode'] == 'custom' or precommand.strip() or postcommand.strip():
+        data['resources'] = []
+    writeTextToFile(f"{folder}/schedule.json", json.dumps(data))
     generateVerificationFiles(
         source_dir, source_mountpoint, check_source,
         remote_dir, remote_mountpoint, check_remote, style_data,
@@ -477,9 +485,12 @@ def generate_job_files():
                 shutil.rmtree(previous)
             else:
                 previous.rename(generated)
-        jobs = readJson("jobs.jsonc")["jobs"]
+        config = readJson("jobs.jsonc")
+        jobs = config["jobs"]
         staged = Path(tmp) / "new"
         staged.mkdir()
+        (staged / 'scheduler.json').write_text(json.dumps(config.get('scheduler', {})))
+        parallel_limit(staged)
         for title, job in jobs.items():
             if Path(title).name != title or title in ("", ".", ".."):
                 raise ValueError("invalid job name")
