@@ -17,7 +17,7 @@ Do not add an `interval`: Waybar reads a persistent JSON stream. The helper slee
 
 When idle, `✓` means the scheduled jobs are waiting for their next run, `◷ 2` means two jobs are due, `!` means a job is unavailable or waiting to retry, and `—` means no scheduled jobs. A due job can still be waiting for a mount or the next scheduler check.
 
-`↓ …` means active but no percentage yet, and `━━─── 42%` shows the current job's progress. `+N` indicates additional active jobs; hover for job names, progress and available ETAs. Click to open the live terminal view and press `q` to close it. This uses the scheduler's progress data, so running `copy.sh` directly does not appear as live progress. Use `bash monitor_log.sh` to inspect actual backup results.
+`⟳` means a backup is running without a percentage, and `━━─── 42%` shows the current job's progress when known. `+N` indicates additional active jobs; hover for job names, progress and available ETAs. Click to open the live terminal view and press `q` to close it. This uses the scheduler's progress data, so running `copy.sh` directly does not appear as live progress. Use `bash monitor_log.sh` to inspect actual backup results.
 
 Optional CSS (adapt to your theme):
 

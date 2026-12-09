@@ -86,6 +86,12 @@ class WaybarTests(unittest.TestCase):
                     self.assertFalse(select.select([output], [], [], 0.15)[0])
                     with (job / 'copy.lock').open('w') as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX)
+                        sample = job / 'progress.tmp'
+                        sample.write_text(json.dumps([os.getpid(), int(time.time()), None, None]))
+                        sample.replace(job / 'progress.kf')
+                        active = frame_matching(lambda event: event['class'] == 'running')
+                        self.assertEqual(active['text'], '⟳')
+                        self.assertIn('Running', active['tooltip'])
                         for percent, filled, remaining in ((32, '━━', '───'), (63, '━━━', '──')):
                             sample = job / 'progress.tmp'
                             sample.write_text(json.dumps([os.getpid(), int(time.time()), percent, 30]))

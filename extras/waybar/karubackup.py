@@ -111,7 +111,7 @@ def render(jobs):
     percent = running[0]['percent'] if running else None
     if running:
         if percent is None:
-            text = '↓ …'
+            text = '⟳'
         else:
             filled = 5 if percent == 100 else min(4, (percent + 10) // 20)
             completed = f'<span foreground="#ffd400">{"━" * filled}</span>' if filled else ''
