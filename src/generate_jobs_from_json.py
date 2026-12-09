@@ -291,7 +291,12 @@ fi
         exit 1
     fi
 fi
-if restic -r "$DEST_DIR" {auth} --no-lock cat config >/dev/null; then
+backup_snapshot() {{
+    RESTIC_PROGRESS_FPS=1 restic -r "$DEST_DIR" {auth} --json backup \\
+        --exclude-file "$EXCLUDE_FILE" --exclude-file "$EXCLUDE_FILE_INFERRED" -- "$SOURCE_DIR"
+}}
+# Only a missing repository should take the slower initialization path.
+if backup_snapshot; then
     :
 else
     repo_status=$?
@@ -306,9 +311,8 @@ else
         fi
     fi
     restic -r "$DEST_DIR" {auth} init
+    backup_snapshot
 fi
-RESTIC_PROGRESS_FPS=1 restic -r "$DEST_DIR" {auth} --json backup \\
-    --exclude-file "$EXCLUDE_FILE" --exclude-file "$EXCLUDE_FILE_INFERRED" -- "$SOURCE_DIR"
 """
         elif (
             style_data["mode"] == "custom"

@@ -551,6 +551,30 @@ class JobTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "one SSH endpoint"):
                     processJob("test-job", self.job)
 
+    def test_existing_restic_repository_needs_no_separate_probe(self):
+        self.job["style"] = {"mode": "restic_basic", "insecure_no_password": True}
+        restic = self.root / "bin" / "restic"
+        restic.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> commands\n')
+        restic.chmod(0o700)
+        processJob("test-job", self.job)
+        self.runOverdue()
+        commands = (self.root / "commands").read_text().splitlines()
+        self.assertEqual(len(commands), 1)
+        self.assertIn("--json backup", commands[0])
+
+    def test_restic_does_not_retry_backup_if_init_fails(self):
+        self.job["style"] = {"mode": "restic_basic", "insecure_no_password": True}
+        restic = self.root / "bin" / "restic"
+        restic.write_text('#!/bin/sh\ncase "$*" in\n'
+                          '*"--json backup"*) echo backup >> commands; exit 10;;\n'
+                          '*init) echo init >> commands; exit 11;;\n'
+                          'esac\nexit 99\n')
+        restic.chmod(0o700)
+        processJob("test-job", self.job)
+        result = subprocess.run([self.generated / "copy.sh"], capture_output=True)
+        self.assertEqual(result.returncode, 11)
+        self.assertEqual((self.root / "commands").read_text().splitlines(), ["backup", "init"])
+
     def test_rsync_basic_does_not_create_relative_destination_parents(self):
         self.job["remote"]["mountpoint"] = ""
         self.job["remote"]["path_from_mountpoint"] = "missing/"

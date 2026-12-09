@@ -22,6 +22,14 @@ With `notify-send` and an active desktop session, KaruBackup shows one result pe
 
 Regenerate existing job scripts while backups are idle to pick up this change. Changing generated scripts can reset their last-run markers, so jobs may be due on the next scheduler check.
 
+### Long backups and interrupted transfers
+
+- Run `python3 src/stop_backups.py` to stop current scheduled runs for this checkout, then run `./start_generate.sh` once they exit. The stop command uses Linux pidfds and `lslocks`; it does not stop manual copies, delete lock files, or disable cron. A scheduled run may restart at the next cron tick.
+- Rsync skips unchanged completed files; remote rsync also uses deltas against existing files. The default does not retain partial files, and local rsync keeps its normal whole-file behavior.
+- Restic starts the backup directly and only tries to initialize after restic reports a missing repository (exit 10, supported by restic 0.17.0 and later). Normal snapshots already reuse stored data; an interrupted run is not a completed snapshot. Rerun against the same repository to reuse data restic successfully saved and indexed.
+- Rclone normally skips unchanged files on subsequent syncs. An interrupted file may have to start over. Leave default concurrency in place unless measurements on the actual backend justify changing it. For example, a job precommand can `export RCLONE_TRANSFERS=6` to test more parallel files; that can raise memory use and server load. Compare the same workload before and after. For big files on high-latency SFTP, only consider `RCLONE_SFTP_MULTITHREAD_UPLOAD=true` if the server supports concurrent writes at arbitrary offsets.
+- These defaults do not make a first full backup fast. Closing a status viewer does not stop cron, but suspend pauses transfers and shutdown interrupts them. Give the first snapshot a longer connected session when possible. Keep checks and full restores separate from normal scheduled transfers.
+
 ### Desktop widgets
 
 - [KDE Plasma widget](extras/kde/org.karubackup.status)
