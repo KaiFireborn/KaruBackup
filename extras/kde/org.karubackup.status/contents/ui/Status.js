@@ -4,14 +4,23 @@ function quoteArg(value) {
     return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-function commandFor(path) {
+function checkoutBase(path) {
     if (!path.startsWith("/") || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(path)) {
         return "";
     }
-    const base = path.endsWith("/") ? path : path + "/";
+    return path.endsWith("/") ? path : path + "/";
+}
+
+function commandFor(path) {
+    const base = checkoutBase(path);
     // The executable engine accepts a shell command, not an argument array.
-    return "python3 " + quoteArg(base + "src/backup_status.py")
-        + " --json --jobs-dir " + quoteArg(base + "generated");
+    return base ? "python3 " + quoteArg(base + "src/backup_status.py")
+        + " --json --jobs-dir " + quoteArg(base + "generated") : "";
+}
+
+function watchCommandFor(path) {
+    const base = checkoutBase(path);
+    return base ? "konsole -e " + quoteArg(base + "watch_backup_status.sh") : "";
 }
 
 function parseReport(output) {
@@ -27,6 +36,30 @@ function parseReport(output) {
         }
     }
     return report;
+}
+
+function summarize(jobs) {
+    const counts = {"Running": 0, "Due": 0, "Scheduled": 0, "Retry later": 0, "Manual": 0, "Unavailable": 0};
+    const running = [];
+    let percent = null;
+    for (const job of jobs) {
+        if (Object.prototype.hasOwnProperty.call(counts, job.state)) {
+            counts[job.state]++;
+        }
+        if (job.state === "Running") {
+            running.push(job);
+            percent = percent ?? job.percent;
+        }
+    }
+    const state = running.length ? "Running"
+        : counts["Retry later"] || counts.Unavailable ? "Warning"
+        : counts.Due ? "Due"
+        : counts.Scheduled ? "Scheduled" : "Idle";
+    return {state, counts, running, percent, additional: Math.max(0, running.length - 1)};
+}
+
+function escapeTooltip(text) {
+    return text.replace(/[<>&]/g, char => ({"<": "&lt;", ">": "&gt;", "&": "&amp;"})[char]);
 }
 
 function destinationLabel(job) {
