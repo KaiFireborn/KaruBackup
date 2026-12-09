@@ -27,9 +27,11 @@ class WaybarTests(unittest.TestCase):
                 try:
                     output = stream.stdout
                     assert output is not None
-                    for state in ('Scheduled', 'Due'):
+                    for state, text in (('Scheduled', '✓'), ('Due', '◷ 1')):
                         self.assertTrue(select.select([output], [], [], 4)[0], state)
-                        self.assertIn(f'home — {state}', json.loads(output.readline())['tooltip'])
+                        frame = json.loads(output.readline())
+                        self.assertIn(f'home — {state}', frame['tooltip'])
+                        self.assertEqual(frame['text'], text)
                 finally:
                     stream.terminate()
 
@@ -78,7 +80,7 @@ class WaybarTests(unittest.TestCase):
                         self.fail('No matching Waybar update')
 
                     idle = frame()
-                    self.assertEqual(idle['text'], '↓')
+                    self.assertEqual(idle['text'], '◷ 1')
                     self.assertIn('Home &amp; notes', idle['tooltip'])
                     self.assertNotIn('/private/', idle['tooltip'])
                     self.assertFalse(select.select([output], [], [], 0.15)[0])
@@ -97,7 +99,7 @@ class WaybarTests(unittest.TestCase):
                     generated.rename(root / 'previous')
                     generated.mkdir()
                     current = frame_matching(lambda event: 'No generated jobs' in event['tooltip'])
-                    self.assertEqual(current['text'], '↓')
+                    self.assertEqual(current['text'], '—')
                     self.assertIn('No generated jobs', current['tooltip'])
                 finally:
                     stream.terminate()

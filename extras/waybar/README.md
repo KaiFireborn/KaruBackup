@@ -15,7 +15,9 @@ Add `custom/karubackup` to your Waybar `modules-right` (or another module list),
 
 Do not add an `interval`: Waybar reads a persistent JSON stream. The helper sleeps on local filesystem events or until the next job becomes due. While a job runs, it additionally checks for stale status if no events arrive. It queries no remote. The terminal watch refreshes only while it is open and does not start a backup.
 
-`↓` means idle, `↓ …` means active but no percentage yet, and `━━─── 42%` shows the current job's progress. `+N` indicates additional active jobs; hover for job names, progress and available ETAs. Click to open the live terminal view and press `q` to close it. This uses the scheduler's progress data, so running `copy.sh` directly does not appear as live progress. Use `bash monitor_log.sh` to inspect actual backup results. A due job can still be waiting for a mount or the next scheduler check.
+When idle, `✓` means the scheduled jobs are waiting for their next run, `◷ 2` means two jobs are due, `!` means a job is unavailable or waiting to retry, and `—` means no scheduled jobs. A due job can still be waiting for a mount or the next scheduler check.
+
+`↓ …` means active but no percentage yet, and `━━─── 42%` shows the current job's progress. `+N` indicates additional active jobs; hover for job names, progress and available ETAs. Click to open the live terminal view and press `q` to close it. This uses the scheduler's progress data, so running `copy.sh` directly does not appear as live progress. Use `bash monitor_log.sh` to inspect actual backup results.
 
 Optional CSS (adapt to your theme):
 

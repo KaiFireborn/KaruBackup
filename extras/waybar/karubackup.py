@@ -109,16 +109,23 @@ def status_lines(jobs, *, limit, show_idle_jobs=True):
 def render(jobs):
     running = [job for job in jobs if job['state'] == 'Running']
     percent = running[0]['percent'] if running else None
-    text = '↓'
     if running:
         if percent is None:
-            text += ' …'
+            text = '↓ …'
         else:
             filled = 5 if percent == 100 else min(4, (percent + 10) // 20)
             completed = f'<span foreground="#ffd400">{"━" * filled}</span>' if filled else ''
             text = f"{completed}{'─' * (5 - filled)} {percent}%"
         if len(running) > 1:
             text += f' +{len(running) - 1}'
+    else:
+        states = Counter(job['state'] for job in jobs)
+        if states['Retry later'] or states['Unavailable']:
+            text = '!'
+        elif states['Due']:
+            text = f"◷ {states['Due']}"
+        else:
+            text = '✓' if states['Scheduled'] else '—'
     return {'text': text, 'tooltip': html.escape('KaruBackup\n' + status_lines(jobs, limit=8), quote=False),
             'class': 'running' if running else 'idle'}
 
