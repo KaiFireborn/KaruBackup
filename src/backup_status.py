@@ -3,6 +3,7 @@ import json
 import os
 import select
 import shutil
+import signal
 import sys
 import termios
 import time
@@ -323,11 +324,19 @@ def watch_input(enabled):
         return
     fd = sys.stdin.fileno()
     previous = termios.tcgetattr(fd)
+
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, terminate)
     try:
         tty.setcbreak(fd)
         yield fd
     finally:
-        termios.tcsetattr(fd, termios.TCSANOW, previous)
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, previous)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
 
 
 def wait_for_quit(fd):

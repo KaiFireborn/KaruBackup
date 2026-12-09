@@ -2,8 +2,10 @@ import os
 import pty
 import select
 import shutil
+import signal
 import subprocess
 import sys
+import termios
 import time
 import unittest
 from pathlib import Path
@@ -130,17 +132,28 @@ class LayoutTests(unittest.TestCase):
                     process.wait(timeout=5)
 
     def test_watch_quits_on_q_without_enter(self):
+        self.check_watch_exit(b'q', 0)
+
+    def test_watch_restores_terminal_on_sigterm(self):
+        self.check_watch_exit(None, 128 + signal.SIGTERM)
+
+    def check_watch_exit(self, key, expected_status):
         with TemporaryDirectory() as tmp:
             master, slave = pty.openpty()
             try:
+                original = termios.tcgetattr(slave)
                 with subprocess.Popen([ROOT / 'watch_backup_status.sh', '--jobs-dir', tmp],
                                       stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as watch:
                     assert watch.stdout is not None
                     try:
                         self.assertTrue(select.select([watch.stdout], [], [], 3)[0])
                         self.assertIn(b'KaruBackup', watch.stdout.readline())
-                        os.write(master, b'q')
-                        self.assertEqual(watch.wait(timeout=1), 0)
+                        if key is None:
+                            watch.terminate()
+                        else:
+                            os.write(master, key)
+                        self.assertEqual(watch.wait(timeout=1), expected_status)
+                        self.assertEqual(termios.tcgetattr(slave), original)
                     finally:
                         if watch.poll() is None:
                             watch.terminate()
