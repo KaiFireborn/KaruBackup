@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import time
 from collections import Counter, defaultdict, deque
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 HISTORY = Path("irrelevant/backup_history.sqlite3")
@@ -37,7 +37,7 @@ def parse_progress(line):
     return None
 
 
-def run_copy(command, progress=None):
+def run_copy(command, progress=None, *, start_guard=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
 
@@ -66,31 +66,34 @@ def run_copy(command, progress=None):
                 if match:
                     files.add(match[1][:512])
                     break
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as copy:
+    copy = None
+    try:
+        with start_guard if start_guard is not None else nullcontext():
+            copy = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         assert copy.stdout is not None and copy.stderr is not None
         # A background hook may still have stderr open after the copy exits.
         deadline = None
         pending = {copy.stdout: b"", copy.stderr: b""}
-        try:
-            while pending:
-                if copy.poll() is not None:
-                    deadline = deadline or time.monotonic() + 0.2
-                    if time.monotonic() >= deadline:
-                        break
-                ready, _, _ = select.select(list(pending), [], [], 0.2)
-                for stream in ready:
-                    chunk = os.read(stream.fileno(), 4096)
-                    if not chunk:
-                        keep(pending.pop(stream), stream is copy.stderr)
-                        continue
-                    *lines, tail = re.split(rb"[\r\n]", pending[stream] + chunk)
-                    for line in lines:
-                        keep(line[:2048], stream is copy.stderr)
-                    pending[stream] = tail[:2048]
-            for stream, tail in pending.items():
-                keep(tail, stream is copy.stderr)
-            return copy.wait(), list(errors), sorted(files)
-        except BaseException:
+        while pending:
+            if copy.poll() is not None:
+                deadline = deadline or time.monotonic() + 0.2
+                if time.monotonic() >= deadline:
+                    break
+            ready, _, _ = select.select(list(pending), [], [], 0.2)
+            for stream in ready:
+                chunk = os.read(stream.fileno(), 4096)
+                if not chunk:
+                    keep(pending.pop(stream), stream is copy.stderr)
+                    continue
+                *lines, tail = re.split(rb"[\r\n]", pending[stream] + chunk)
+                for line in lines:
+                    keep(line[:2048], stream is copy.stderr)
+                pending[stream] = tail[:2048]
+        for stream, tail in pending.items():
+            keep(tail, stream is copy.stderr)
+        return copy.wait(), list(errors), sorted(files)
+    except BaseException:
+        if copy is not None:
             try:
                 os.killpg(copy.pid, signal.SIGTERM)
                 copy.wait(timeout=2)
@@ -102,7 +105,11 @@ def run_copy(command, progress=None):
                 os.killpg(copy.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            raise
+        raise
+    finally:
+        if copy is not None:
+            with copy:
+                pass
 
 
 def prune_runs(db, now):

@@ -5,7 +5,7 @@ Python scripts to automatically generate scheduled backup .sh jobs from a jsonc 
 Requires `python3` (with `pip`) and `cronie` (or alternatives for crontab -e) installed. You can enable cronie via `sudo systemctl enable --now cronie`
 
 ## Instructions
-Edit `jobs.jsonc` and run `./start_generate.sh`. It runs `./initial_setup.sh` if needed, then generates the job scripts in `generated/`.
+Edit `jobs.jsonc` and run `./start_generate.sh`. With no arguments, it runs `./initial_setup.sh` if needed, then generates the job scripts in `generated/`. Passing an option skips initial setup; set up a new checkout first.
 
 ## Documentation
 
@@ -21,7 +21,7 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 
 The scheduler skips a job that's already running. A failed copy is logged and sends a desktop notification if available, then waits one job interval. A missing mount leaves the job due so it can catch up on the next check. Exit code `75` is reserved for missing mounts. Regenerate existing scripts to pick up this behavior. Don't run `copy.sh` by hand while the same job is running from cron.
 
-Regeneration checks the new scripts before replacing the old ones. Schedule-only changes keep the last-run timestamps. If a scheduler pass is active, retry regeneration after it finishes. Don't regenerate while a manual copy is running.
+Regeneration checks the new scripts before replacing the old ones. Schedule-only changes keep the last-run timestamps. If the job files are busy, `./start_generate.sh` offers `w` to wait for running backups or `a` to abort scheduled runs in this checkout before regenerating. Enter cancels, and Ctrl+C cancels a wait. Use `--wait` or `--abort-running` to skip the prompt. The abort uses the same helper as `python3 src/stop_backups.py`, which stops scheduled runs without regenerating. It requires Linux pidfds and `lslocks`. Neither command changes cron or stops manual copies; don't regenerate while a manual copy is running.
 
 ## backup history
 

@@ -1,3 +1,4 @@
+import argparse
 import json5
 import subprocess
 import os
@@ -5,8 +6,12 @@ import re
 import shlex
 import shutil
 import fcntl
+import sys
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from stop_backups import StopError, abort_current
 
 APP_NAME = "KaruBackup"
 ACCEPTED_STYLE_MODES = [
@@ -469,11 +474,47 @@ echo "${{YW}}-=- SYNC JOB FINISHED IN ${{MIN}}min ${{SEC}}sec -=-${{NC}}"
     )
 
 
-def generate_job_files():
+class GenerationBusy(Exception):
+    pass
+
+
+class BackupsRunning(Exception):
+    pass
+
+
+@contextmanager
+def lock_generation(wait, abort_running):
+    with ExitStack() as locks:
+        if wait or abort_running:
+            request = locks.enter_context(open(".generation-request.lock", "a"))
+            try:
+                fcntl.flock(request, fcntl.LOCK_EX | (fcntl.LOCK_NB if abort_running else 0))
+            except BlockingIOError:
+                raise GenerationBusy from None
+        lock = locks.enter_context(open(".generation.lock", "a"))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            if not abort_running:
+                raise BackupsRunning from None
+            abort_current(Path.cwd())
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise GenerationBusy from None
+        if not (wait or abort_running):
+            request = locks.enter_context(open(".generation-request.lock", "a"))
+            try:
+                fcntl.flock(request, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise GenerationBusy from None
+        yield
+
+
+def generate_job_files(*, wait=False, abort_running=False):
     generated = Path("generated")
     previous = Path(".generated-previous")
-    with open(".generation.lock", "a") as lock, TemporaryDirectory(dir=".") as tmp:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with lock_generation(wait, abort_running), TemporaryDirectory(dir=".") as tmp:
         if previous.exists():
             if generated.exists():
                 shutil.rmtree(previous)
@@ -510,5 +551,43 @@ def generate_job_files():
         print(f"Generated {len(jobs)} jobs")
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Regenerate backup jobs.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wait", action="store_true", help="wait for active scheduled backups to finish")
+    mode.add_argument("--abort-running", action="store_true", help="stop this checkout's active scheduled backups first")
+    args = parser.parse_args()
+    if args.wait:
+        print("Waiting for current backups if needed. Press Ctrl+C to cancel the wait.", file=sys.stderr)
+    try:
+        try:
+            generate_job_files(wait=args.wait, abort_running=args.abort_running)
+        except BackupsRunning:
+            print("Scheduled backups are running or another regeneration is in progress; no job files changed.", file=sys.stderr)
+            if not (sys.stdin.isatty() and sys.stderr.isatty()):
+                print("Retry later or use ./start_generate.sh --wait or --abort-running.", file=sys.stderr)
+                return 1
+            print("[w] Wait, [a] Abort scheduled backups in this checkout, [Enter] Cancel: ",
+                  end="", file=sys.stderr, flush=True)
+            answer = sys.stdin.readline().strip().lower()
+            if answer == "a":
+                generate_job_files(abort_running=True)
+            elif answer in ("w", "y", "yes"):
+                print("Waiting for current backups. Press Ctrl+C to cancel the wait.", file=sys.stderr)
+                generate_job_files(wait=True)
+            else:
+                return 1
+    except GenerationBusy:
+        print("The generation lock is still held; no job files were changed. Try again later.", file=sys.stderr)
+        return 1
+    except StopError as error:
+        print(f"Could not stop scheduled backups: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nRegeneration interrupted.", file=sys.stderr)
+        return 130
+    return 0
+
+
 if __name__ == "__main__":
-    generate_job_files()
+    sys.exit(main())
