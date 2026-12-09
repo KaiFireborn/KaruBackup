@@ -33,13 +33,13 @@ class LayoutTests(unittest.TestCase):
                 with subprocess.Popen([checkout / 'watch_backup_status.sh'],
                                       stdin=slave, stdout=slave, stderr=slave) as watch:
                     try:
-                        def expect(text):
+                        def expect(*texts):
                             data = b''
                             deadline = time.monotonic() + 3
-                            while text not in data:
+                            while not all(text in data for text in texts):
                                 self.assertTrue(select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data)
                                 data += os.read(master, 4096)
-                        expect(b'> alpha')
+                        expect(b'\x1b[1;33mDue (2)\x1b[0m', b'Job', b'> alpha')
                         os.write(master, b'\x1b[B\x1b[C')
                         expect(b'Recent output')
                         os.write(master, b'r\r')

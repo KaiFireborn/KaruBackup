@@ -11,7 +11,7 @@ from pathlib import Path
 from backup_log import record_run, run_copy
 from backup_notifications import notify_result
 from backup_run_control import RunAborted, RunControl, job_revision
-from backup_status import elapsed, live_progress
+from backup_status import copy_mode, elapsed, live_progress
 # run overdue jobs from cron or a timer
 
 base_dir = "generated"
@@ -52,7 +52,8 @@ def run_job(folder, *, force=False):
             with live_progress(folder) as update, control.publish():
                 try:
                     status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update,
-                                                    env=env, output=control.output, tick=control.tick)
+                                                    env=env, output=control.output, tick=control.tick,
+                                                    kind=copy_mode(Path(folder)))
                 finally:
                     control.flush()
         except RunAborted:

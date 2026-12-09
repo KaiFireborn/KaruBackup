@@ -37,7 +37,7 @@ def parse_progress(line):
     return None
 
 
-def run_copy(command, progress=None, *, env=None, output=None, tick=None):
+def run_copy(command, progress=None, *, env=None, output=None, tick=None, kind=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
 
@@ -47,12 +47,16 @@ def run_copy(command, progress=None, *, env=None, output=None, tick=None):
             return
         if output is not None:
             output(line)
+        rclone = kind in ('rclone_basic', 'rclone_remote')
+        if rclone and (line.startswith(('* ', 'Checks:', 'Elapsed time:', 'Errors:', 'Deleted:',
+                                       'Renamed:', 'Listed:')) or line in ('Transferring:', 'Checking:')):
+            return
         update = parse_progress(line)
         if update is not None:
             if progress is not None:
                 progress(update)
             return
-        if not is_error:
+        if not is_error or (rclone and line.startswith('Transferred:')):
             return
         if line.startswith('{"message_type":"error"'):
             try:

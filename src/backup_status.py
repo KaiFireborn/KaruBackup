@@ -119,6 +119,15 @@ def elapsed(seconds):
     return f'{hours}h {minutes:02}m' if hours else f'{minutes}m {seconds:02}s' if minutes else f'{seconds}s'
 
 
+def copy_mode(folder):
+    try:
+        with (folder / 'copy.sh').open() as script:
+            script.readline(128)
+            return script.readline(128).removeprefix('# ').strip()
+    except (OSError, UnicodeError):
+        return ''
+
+
 def missing_progress(folder):
     try:
         script = (folder / 'copy.sh').read_text()
@@ -127,8 +136,8 @@ def missing_progress(folder):
     lines = script.splitlines()
     mode = lines[1].removeprefix('# ').strip() if len(lines) > 1 else ''
     option = {'restic_basic': 'RESTIC_PROGRESS_FPS=', 'rsync_basic': '--info=progress2',
-              'rsync_remote': '--info=progress2', 'rclone_basic': '--stats-one-line',
-              'rclone_remote': '--stats-one-line'}.get(mode)
+              'rsync_remote': '--info=progress2', 'rclone_basic': '--stats ',
+              'rclone_remote': '--stats '}.get(mode)
     if option and option not in script:
         return 'progress not enabled in this script'
     return 'no progress sample yet'
@@ -183,13 +192,7 @@ def collect_status(jobs_dir, *, include_job_id=False):
     for folder in sorted(jobs_dir.glob('*')):
         if not (folder / 'copy.sh').is_file():
             continue
-        kind = 'unknown'
-        try:
-            with (folder / 'copy.sh').open() as script:
-                script.readline(128)
-                kind = KINDS.get(script.readline(128).removeprefix('# ').strip(), 'unknown')
-        except (OSError, UnicodeError):
-            pass
+        kind = KINDS.get(copy_mode(folder), 'unknown')
         job = {'name': terminal_text(folder.name), 'destination': '', 'kind': kind,
                'state': 'Unavailable', 'detail': 'missing job metadata', 'percent': None, 'eta': None}
         if include_job_id:
@@ -224,16 +227,14 @@ def collect_status(jobs_dir, *, include_job_id=False):
     return {'updated': now, 'jobs': jobs}
 
 
-def show_status(watch=False, jobs_dir=None, full=False):
-    report = collect_status(JOB_DIR if jobs_dir is None else jobs_dir)
+def status_lines(report, *, terminal, columns, full=False, selected=None):
     groups = {state: [] for state in COLORS}
     for job in report['jobs']:
         groups[job['state']].append(job)
     now = report['updated']
     clock = datetime.fromtimestamp(now).strftime('%H:%M:%S')
-    terminal = sys.stdout.isatty()
-    columns, rows = shutil.get_terminal_size()
     lines: list[list[tuple[str, str | int]]] = [[('KaruBackup · updated ' + clock, '1;36')]]
+    selected_row = None
     name_width = max(3, max((text_width(job['name']) for job in report['jobs']), default=0))
     if terminal:
         name_width = min(name_width, max(8, columns // 3))
@@ -267,19 +268,24 @@ def show_status(watch=False, jobs_dir=None, full=False):
                 destination = job.get('target', '')
                 if terminal:
                     destination = fit_line(destination, target_width + 1)
-                lines.append([('  ' + pad_column(name, name_width) + '  ', 0),
+                prefix = '  '
+                if selected is not None and job.get('id') == selected:
+                    selected_row = len(lines)
+                    prefix = '> '
+                lines.append([(prefix + pad_column(name, name_width) + '  ', 0),
                               (pad_column(job['kind'], kind_width) + '  ', 2),
                               (pad_column(destination, target_width) + '  ' if show_target else '', 0),
                               (pad_column(progress, progress_width), 36 if progress else 0),
                               ('  ' + detail, 0)])
                 if full and target:
                     lines.append([('    ' + target, 2)])
-    if terminal and watch and len(lines) >= rows:
-        limit = max(1, rows - 2)
-        lines = lines[:limit] + [[(f'+ {len(lines) - limit} more lines · enlarge terminal', 2)]] if rows > 2 else lines[:1]
+    return lines, selected_row
+
+
+def print_status_lines(lines, columns=None):
     for segments in lines:
         text = ''.join(segment for segment, _ in segments)
-        fitted = fit_line(text, columns) if terminal else text
+        fitted = fit_line(text, columns) if columns is not None else text
         if not fitted:
             print()
             continue
@@ -291,6 +297,17 @@ def show_status(watch=False, jobs_dir=None, full=False):
             print(color(segment[:remaining], tint), end='')
             remaining -= len(segment)
         print('…' if clipped else '')
+
+
+def show_status(watch=False, jobs_dir=None, full=False):
+    report = collect_status(JOB_DIR if jobs_dir is None else jobs_dir)
+    terminal = sys.stdout.isatty()
+    columns, rows = shutil.get_terminal_size()
+    lines, _ = status_lines(report, terminal=terminal, columns=columns, full=full)
+    if terminal and watch and len(lines) >= rows:
+        limit = max(1, rows - 2)
+        lines = lines[:limit] + [[(f'+ {len(lines) - limit} more lines · enlarge terminal', 2)]] if rows > 2 else lines[:1]
+    print_status_lines(lines, columns if terminal else None)
 
 
 @contextmanager

@@ -14,6 +14,17 @@ backup_log = importlib.import_module("backup_log")
 
 
 class BackupLogTests(unittest.TestCase):
+    def test_rclone_transfer_stats_are_output_not_errors(self):
+        stats = 'Transferred: 1 MiB / 8 MiB, 12%, 500 KiB/s, ETA 14s\nTransferring:\n * image.bin: 12% / 8 MiB, 500 KiB/s, 14s'
+        output, progress = [], []
+        status, errors, _ = backup_log.run_copy(
+            [sys.executable, '-c', f'import sys; print({stats!r}, file=sys.stderr)'],
+            output=output.append, progress=progress.append, kind='rclone_basic',
+        )
+        self.assertEqual((status, errors), (0, []))
+        self.assertEqual(progress, [(12, '14s')])
+        self.assertIn('* image.bin: 12% / 8 MiB, 500 KiB/s, 14s', output)
+
     def test_copy_reports_rsync_progress_without_logging_it_as_an_error(self):
         updates = []
         status, errors, _ = backup_log.run_copy([

@@ -527,6 +527,19 @@ class JobTests(unittest.TestCase):
         self.assertEqual((self.destination / "notes").read_text(), "backup me")
         self.assertFalse((self.destination / "skip").exists())
 
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_generated_rclone_run_exposes_transfer_filename(self):
+        self.job["style"] = {"mode": "rclone_basic"}
+        name = "backup-layout-test-" + "x" * 35 + ".bin"
+        (self.source / name).write_bytes(b'x' * (1024 * 1024))
+        processJob("test-job", self.job)
+        with patch.dict(os.environ, {"RCLONE_BWLIMIT": "96k"}):
+            self.runOverdue()
+        output = (self.generated / "run-output.kf").read_text()
+        self.assertIn(name, output)
+        self.assertIn("Transferring:", output)
+        self.assertIn("Succeeded in", output)
+
     @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
     def test_rsync_remote_accepts_an_ssh_destination(self):
         self.job["style"] = {"mode": "rsync_remote"}

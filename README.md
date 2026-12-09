@@ -26,7 +26,7 @@ Regenerate existing job scripts while backups are idle to pick up this change. C
 
 Open `./watch_backup_status.sh` or click the Waybar widget. Use up/down to select a job, right to see details and the latest output, left to go back, and `q` to quit. Press `r` to run the selected idle job or `a` to abort its current run, then Enter to confirm. Aborting leaves future schedules unchanged; quitting the viewer does not abort anything.
 
-The detail view keeps only the last 20 output lines per job, clipped to 400 characters each and refreshed at most once a second during transfers. It shows file names only when the backup tool reports them and does not scan source trees for statistics. Run and abort controls are limited to this checkout’s generated jobs; direct `copy.sh` runs and scheduler processes started before this update cannot be aborted from the viewer.
+The main view uses the same colored groups, columns, and progress bars as the one-shot status report. The detail view keeps only the last 20 output lines per job, clipped to 400 characters each and refreshed at most once a second during transfers. Rclone reports active transfers, rsync prints names as it starts files, and restic shows the current files it reports. Regenerate while backups are idle to get the updated rclone and rsync output flags; reopening the viewer alone cannot change the output of a running backup. Run and abort controls are limited to this checkout’s generated jobs; direct `copy.sh` runs and older scheduler processes cannot be aborted from the viewer.
 
 ### Long backups and interrupted transfers
 

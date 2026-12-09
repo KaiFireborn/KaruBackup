@@ -5,36 +5,38 @@ import select
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 from backup_log import terminal_text
 from backup_run_control import LINE_LIMIT, TAIL_LINES, active_token, job_revision, request_abort
-from backup_status import collect_status, fit_line
+from backup_status import COLORS, collect_status, print_status_lines, status_lines
 
 KEYS = re.compile(rb'\x1b(?:\[|O)[ABCD]|[aArRqQ\r\n]')
 
 
-def draw(jobs, selected, details, message, output, full):
+def draw(report, selected, details, message, output, full):
     columns, rows = shutil.get_terminal_size()
-    lines = ['KaruBackup · ↑↓ select · → details · r run now · a abort · q quit']
-    if jobs and details:
-        job = jobs[selected]
-        lines.extend([f"{job['name']} · {job['state']}", job['destination'], job['detail'], '',
-                      'Recent output (← back):', *output[-max(1, rows - 9):]])
-    elif jobs:
-        capacity = max(1, rows - 3)
-        start = max(0, selected - capacity + 1)
-        for index, job in enumerate(jobs[start:start + capacity], start):
-            percent = f" {job['percent']}%" if job['percent'] is not None else ''
-            target = f" · {job['destination']}" if full and job['destination'] else ''
-            lines.append(f"{'>' if index == selected else ' '} {job['name']} · {job['state']}{percent} · {job['detail']}{target}")
-    else:
-        lines.append('No generated jobs')
+    jobs = report['jobs']
+    footer = [[('↑↓ select · → details · ← back · r run now · a abort · q quit', 2)]]
     if message:
-        lines.append(message)
-    if len(lines) >= rows:
-        lines = lines[:max(1, rows - 2)] + ([message] if message else [])
-    print('\033[H\033[2J' + '\n'.join(fit_line(line, columns) for line in lines), end='', flush=True)
+        footer.append([(message, 33)])
+    budget = max(3, rows - len(footer) - 1)
+    print('\033[H\033[2J', end='')
+    if details and jobs:
+        job = jobs[selected]
+        lines = [[(job['name'], '1;36'), (f" · {job['state']}", COLORS[job['state']])],
+                 [(job['destination'], 2)], [(job['detail'], 0)], [('Recent output:', '1;36')]]
+        output = output or ['No output captured for this run yet.']
+        wrapped = [part for line in output for part in textwrap.wrap(line, width=max(1, columns - 1))]
+        lines.extend([(part, 0)] for part in wrapped[-max(1, budget - len(lines)):])
+    else:
+        lines, selected_row = status_lines(report, terminal=True, columns=columns, full=full,
+                                          selected=jobs[selected]['id'] if jobs else None)
+        start = max(2, (selected_row or 0) - budget + 3)
+        lines = lines[:2] + lines[start:start + budget - 2]
+    print_status_lines(lines + footer, columns)
+    sys.stdout.flush()
 
 
 def tail(folder):
@@ -55,7 +57,8 @@ def watch(jobs_dir, fd, *, full=False):
     buffer = b''
     launches = {}
     while True:
-        jobs = collect_status(jobs_dir, include_job_id=True)['jobs']
+        report = collect_status(jobs_dir, include_job_id=True)
+        jobs = report['jobs']
         names = [job['id'] for job in jobs]
         if pending and pending[1] not in names:
             pending = None
@@ -67,7 +70,7 @@ def watch(jobs_dir, fd, *, full=False):
                     message = f'{terminal_text(name)}: could not start or did not complete; see details.'
                 del launches[name]
         output = tail(jobs_dir / names[selected]) if details and names else []
-        draw(jobs, selected, details, message, output, full)
+        draw(report, selected, details, message, output, full)
         if not select.select([fd], [], [], 2)[0]:
             continue
         data = os.read(fd, 128)

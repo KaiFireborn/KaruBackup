@@ -251,10 +251,10 @@ date +%s > "$(dirname "$0")/{timemark_marker_filename}"
 if [[ "$DEST_DIR" == /* ]]; then
     mkdir -p "$DEST_DIR"
 fi
-rsync -a{remote_options} --delete --info=progress2 --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
+rsync -a{remote_options} --delete --info=progress2 --out-format='%n%L' --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
 """
         elif style_data["mode"] in ("rclone_basic", "rclone_remote"):
-            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level NOTICE --stats 5s --stats-one-line --stats-log-level NOTICE"""
+            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level NOTICE --stats 5s --stats-file-name-length 0 --stats-log-level NOTICE"""
         elif style_data["mode"] == "restic_basic":
             if not source_dir.startswith("/"):
                 warn("restic_basic needs an absolute local source path", abort=True)
