@@ -1,21 +1,53 @@
 import argparse
 import fcntl
+import html
 import os
 import signal
 import sqlite3
 import sys
+import syslog
 import time
 import subprocess
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from backup_log import record_run, run_copy
-from backup_notifications import notify_result
+from backup_notifications import notify, notify_result
 from backup_run_control import RunAborted, RunControl, job_revision
 from backup_schedule import BUSY, PRIORITIES, job_schedule, parallel_limit, take_lock, worker_slot
 from backup_status import copy_mode, elapsed, live_progress
 # run overdue jobs from cron or a timer
 
 base_dir = "generated"
+
+
+class RegenerationWaiting(Exception):
+    pass
+
+
+class AdmissionError(Exception):
+    pass
+
+
+@contextmanager
+def admit_copy():
+    with ExitStack() as locks:
+        try:
+            request = locks.enter_context(open(".generation-request.lock", "a"))
+            fcntl.flock(request, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RegenerationWaiting from None
+        except OSError as error:
+            raise AdmissionError(str(error)) from error
+        yield
+
+
+def report_admission_error(error):
+    detail = f"Cannot check regeneration lock: {error}"
+    print(detail, file=sys.stderr)
+    syslog.openlog("karubackup")
+    syslog.syslog(syslog.LOG_ERR, detail)
+    notify("Backup scheduler stopped", html.escape(detail), "critical")
 
 
 def read_mark_contents(filename):
@@ -64,7 +96,7 @@ def copy_job(folder, *, force=False):
                 try:
                     status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update,
                                                     env=env, output=control.output, tick=control.tick,
-                                                    kind=copy_mode(Path(folder)))
+                                                    kind=copy_mode(Path(folder)), start_guard=admit_copy())
                 finally:
                     control.flush()
         except RunAborted:
@@ -128,6 +160,12 @@ def run_serial():
 
         try:
             run_job(subfolder_path)
+        except RegenerationWaiting:
+            print("job regeneration is waiting; skipping the remaining checks")
+            return
+        except AdmissionError as error:
+            report_admission_error(error)
+            return 1
         except Exception as e:
             print("\tFail.", e, flush=True)
             notify_result(job, None, 0, scheduled=True)
@@ -139,8 +177,7 @@ def run_overdue():
         if not take_lock(lock):
             return
         if limit == 1:
-            run_serial()
-            return
+            return run_serial()
         candidates = sorted((folder for folder in Path(base_dir).iterdir()
                              if folder.is_dir() and not folder.is_symlink()
                              and (folder / 'copy.sh').is_file() and not (folder / 'MANUAL_ONLY.kf').exists()),
@@ -156,9 +193,21 @@ def run_overdue():
                     read_fd, write_fd = os.pipe()
                     with os.fdopen(read_fd, 'rb') as ready:
                         try:
-                            worker = subprocess.Popen([sys.executable, __file__, f'--due-job={job.name}',
-                                                       f'--ready-fd={write_fd}'], pass_fds=(write_fd,))
-                            workers[worker] = job
+                            try:
+                                with admit_copy():
+                                    worker = subprocess.Popen([sys.executable, __file__, f'--due-job={job.name}',
+                                                               f'--ready-fd={write_fd}'], pass_fds=(write_fd,))
+                                    workers[worker] = job
+                            except RegenerationWaiting:
+                                # Let existing workers finish without admitting more jobs.
+                                for worker in workers:
+                                    worker.wait()
+                                return
+                            except AdmissionError as error:
+                                report_admission_error(error)
+                                for worker in workers:
+                                    worker.wait()
+                                return 1
                         finally:
                             os.close(write_fd)
                         # Let higher-priority workers claim their resources first.
@@ -225,9 +274,15 @@ if __name__ == "__main__":
                     parser.error('unknown generated job')
                 if args.job_revision is not None and job_revision(folder) != args.job_revision:
                     parser.error('job changed; select and confirm it again')
-                sys.exit(run_job(str(folder), force=args.run_job is not None, ready_fd=args.ready_fd) or 0)
+                try:
+                    sys.exit(run_job(str(folder), force=args.run_job is not None, ready_fd=args.ready_fd) or 0)
+                except RegenerationWaiting:
+                    sys.exit('Job regeneration is waiting; no copy was started.')
+                except AdmissionError as error:
+                    report_admission_error(error)
+                    sys.exit(1)
             elif os.path.isdir(base_dir):
-                run_overdue()
+                sys.exit(run_overdue())
             else:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -238,4 +293,4 @@ if __name__ == "__main__":
                         os.rename(".generated-previous", base_dir)
                     if os.path.isdir(base_dir):
                         fcntl.flock(lock, fcntl.LOCK_SH)
-                        run_overdue()
+                        sys.exit(run_overdue())

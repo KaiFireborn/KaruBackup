@@ -3,7 +3,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +16,7 @@ backup_log = importlib.import_module("backup_log")
 
 
 class BackupLogTests(unittest.TestCase):
+
     def test_timing_advisor_keeps_legacy_rows_out_of_duration_samples(self):
         with TemporaryDirectory() as tmp, patch.object(backup_log, "HISTORY", Path(tmp) / "history.sqlite3"):
             with closing(sqlite3.connect(backup_log.HISTORY)) as db, db:
@@ -39,6 +40,26 @@ class BackupLogTests(unittest.TestCase):
         self.assertEqual((status, errors), (0, []))
         self.assertEqual(progress, [(12, '14s')])
         self.assertIn('* image.bin: 12% / 8 MiB, 500 KiB/s, 14s', output)
+
+    def test_stop_at_launch_guard_exit_cleans_up_copy(self):
+        with TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "child"
+
+            @contextmanager
+            def stop_on_release():
+                yield
+                raise SystemExit
+
+            with self.assertRaises(SystemExit):
+                backup_log.run_copy([
+                    sys.executable, "-c",
+                    "import sys,time; from pathlib import Path; time.sleep(.15); Path(sys.argv[1]).touch()",
+                    str(marker),
+                ], start_guard=stop_on_release())
+            # A child that escapes cleanup will write the marker.
+            backup_log.time.sleep(.25)
+            self.assertFalse(marker.exists())
+
 
     def test_copy_reports_rsync_progress_without_logging_it_as_an_error(self):
         updates = []

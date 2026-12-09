@@ -25,6 +25,10 @@ def notify_result(job, status, elapsed, *, scheduled=False):
 
     label = job.replace("_", " ")
     body = html.escape(f"{label} · {detail}", quote=False)
+    notify(title, body, urgency)
+
+
+def notify(title, body, urgency):
     env = os.environ.copy()
     env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
     try:

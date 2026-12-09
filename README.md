@@ -5,7 +5,7 @@ Python scripts to automatically generate scheduled backup .sh jobs from a jsonc 
 Requires `python3` (with `pip`) and `cronie` (or alternatives for crontab -e) installed. You can enable cronie via `sudo systemctl enable --now cronie`
 
 ## Instructions
-Ajust `jobs.jsonc` (according to the schema specified) and (re-)run `./start_generate.sh`. This will execute `./initial_setup.sh` if needed (to potentially install dependencies and ajust crontab to periodically execute `./run_overdue_backups.py`) and then `./generate_jobs_from_json.py`, which creates all scripts necessary for your jobs in `./generated/`. 
+Edit `jobs.jsonc` and run `./start_generate.sh`. With no arguments, it runs `./initial_setup.sh` if needed, then generates the job scripts in `generated/`. Passing an option skips initial setup; set up a new checkout first.
 
 ## Documentation
 ### Explanations:
@@ -19,6 +19,10 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 ### Desktop notifications
 
 With `notify-send` and an active desktop session, KaruBackup shows one result per completed backup, not a start popup. Success shows the job and elapsed time; failure is marked urgent and points to `./monitor_log.sh` for scheduled runs or terminal output for manual runs. Missing required mounts do not send popups. Use `./watch_backup_status.sh` for progress.
+
+### Regenerating while backups are running
+
+`./start_generate.sh` checks the new scripts before replacing the old ones. Schedule-only changes keep the last-run timestamps. If the job files are busy, choose `w` to wait, `a` to abort this checkout's scheduled runs, or Enter to cancel. `--wait` and `--abort-running` skip the prompt. The standalone `python3 src/stop_backups.py` uses the same helper without regenerating. Aborting requires Linux pidfds and `lslocks` and leaves manual copies and future schedules alone.
 
 Regenerate existing job scripts while backups are idle to pick up this change. Changing generated scripts can reset their last-run markers, so jobs may be due on the next scheduler check.
 
@@ -41,5 +45,5 @@ The main view uses the same colored groups, columns, and progress bars as the on
 
 ### Desktop widgets
 
-- [KDE Plasma widget](extras/kde/org.karubackup.status)
+- [KDE Plasma widget](extras/kde/README.md)
 - [Waybar module](extras/waybar/README.md): compact live progress, hover details, and an optional click popup.

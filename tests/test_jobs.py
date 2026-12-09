@@ -2,10 +2,15 @@ import fcntl
 import importlib
 import json
 import os
+import pty
+import select
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -327,6 +332,152 @@ class JobTests(unittest.TestCase):
             self.assertIn("skipping", self.runOverdue().stdout)
         self.assertFalse((self.root / "copied").exists())
 
+    def test_busy_generation_explains_lock_without_prompting_on_a_pipe(self):
+        with Path(".generation.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            result = subprocess.run([sys.executable, SRC / "generate_jobs_from_json.py"],
+                                    input="y\n", capture_output=True, text=True, timeout=5, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Scheduled backups are running", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(Path("generated").exists())
+        self.assertFalse(Path(".generation-request.lock").exists())
+
+    def test_waiting_regeneration_blocks_new_checks_then_generates(self):
+        Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+        processJob("test-job", self.job)
+        with Path(".generation.lock").open("a") as active, Path(".generation-request.lock").open("a") as request:
+            fcntl.flock(active, fcntl.LOCK_SH)
+            with subprocess.Popen([sys.executable, SRC / "generate_jobs_from_json.py", "--wait"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as generator_process:
+                try:
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        try:
+                            fcntl.flock(request, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            break
+                        fcntl.flock(request, fcntl.LOCK_UN)
+                        time.sleep(0.01)
+                    else:
+                        self.fail("regeneration did not reserve its turn")
+                    self.assertIn("skipping", self.runOverdue().stdout)
+                    self.assertFalse(self.destination.exists())
+                    fcntl.flock(active, fcntl.LOCK_UN)
+                    output, errors = generator_process.communicate(timeout=5)
+                    self.assertEqual(generator_process.returncode, 0, errors)
+                    self.assertIn("Generated 1 jobs", output)
+                finally:
+                    if generator_process.poll() is None:
+                        generator_process.terminate()
+
+    def test_start_generate_prompts_and_can_leave_backups_alone(self):
+        processJob("test-job", self.job)
+        original = (self.generated / "copy.sh").read_bytes()
+        shutil.copy2(ROOT / "start_generate.sh", self.root)
+        (self.root / "src").symlink_to(SRC, target_is_directory=True)
+        (self.root / ".venv/bin").mkdir(parents=True)
+        (self.root / ".venv/bin/activate").write_text("")
+        python = self.root / ".venv/bin/python"
+        python.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+        python.chmod(0o700)
+        Path("initial_setup_marker.kf").write_text("fixture")
+        env = dict(os.environ, PATH=f"{self.root / '.venv/bin'}:{os.environ['PATH']}")
+        master, slave = pty.openpty()
+        try:
+            with Path(".generation.lock").open("a") as active:
+                fcntl.flock(active, fcntl.LOCK_SH)
+                with subprocess.Popen([self.root / "start_generate.sh"], stdin=slave, stderr=slave,
+                                      stdout=subprocess.PIPE, env=env) as process:
+                    try:
+                        output = b""
+                        deadline = time.monotonic() + 5
+                        while b"[Enter] Cancel:" not in output:
+                            self.assertTrue(select.select([master], [], [], max(0, deadline - time.monotonic()))[0], output)
+                            output += os.read(master, 4096)
+                        os.write(master, b"\n")
+                        self.assertEqual(process.wait(timeout=5), 1)
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual((self.generated / "copy.sh").read_bytes(), original)
+
+    def test_job_not_launched_when_regeneration_reserves_during_preparation(self):
+        scheduler = importlib.import_module("run_overdue_backups")
+        self.job["style"] = {"mode": "custom", "main_command": "touch copied"}
+        processJob("test-job", self.job)
+
+        @contextmanager
+        def reserve_before_launch(_folder):
+            with Path(".generation-request.lock").open("a") as request:
+                fcntl.flock(request, fcntl.LOCK_EX)
+                yield lambda _sample: None
+
+        with patch.object(scheduler, "live_progress", reserve_before_launch):
+            scheduler.run_overdue()
+        self.assertFalse(Path("copied").exists())
+        self.assertFalse((self.generated / "last_attempt.kf").exists())
+
+    def test_admission_io_error_does_not_record_an_attempt(self):
+        processJob("test-job", self.job)
+        Path(".generation-request.lock").mkdir()
+        notifier = self.root / "bin/notify-send"
+        notifier.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > scheduler-notice\n')
+        result = subprocess.run([sys.executable, ROOT / "run_overdue_backups.py"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Cannot check regeneration lock", Path("scheduler-notice").read_text())
+        self.assertFalse((self.generated / "last_attempt.kf").exists())
+        self.assertFalse(self.destination.exists())
+
+    @unittest.skipUnless(shutil.which("lslocks") and hasattr(os, "pidfd_open"), "requires Linux pidfds and lslocks")
+    def test_abort_does_not_signal_unrecognized_checkout_lock_holder(self):
+        processJob("test-job", self.job)
+        original = (self.generated / "copy.sh").read_bytes()
+        with Path(".generation.lock").open("a") as holder:
+            fcntl.flock(holder, fcntl.LOCK_SH)
+            result = subprocess.run([sys.executable, SRC / "generate_jobs_from_json.py", "--abort-running"],
+                                    capture_output=True, text=True, timeout=5, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("generation lock is still held", result.stderr)
+        self.assertEqual((self.generated / "copy.sh").read_bytes(), original)
+
+    @unittest.skipUnless(shutil.which("lslocks") and hasattr(os, "pidfd_open"), "requires Linux pidfds and lslocks")
+    def test_abort_regeneration_stops_only_this_checkout_even_during_recovery(self):
+        self.job["style"] = {"mode": "custom", "main_command": 'printf "%s\\n" "$$" > ready; exec sleep 60'}
+        Path("jobs.jsonc").write_text(json.dumps({"jobs": {"test-job": self.job}}))
+        processJob("test-job", self.job)
+        other = self.root / "other"
+        shutil.copytree("generated", other / "generated")
+        Path("generated/scheduler.json").write_text('{"max_parallel": 2}')
+        Path("generated").rename(".generated-previous")
+        command = [sys.executable, ROOT / "run_overdue_backups.py"]
+        with subprocess.Popen(command) as target, subprocess.Popen(command, cwd=other) as unrelated:
+            try:
+                ready = [self.root / "ready", other / "ready"]
+                deadline = time.monotonic() + 5
+                while not all(path.exists() and path.stat().st_size for path in ready) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(all(path.exists() and path.stat().st_size for path in ready))
+                child = Path("/proc") / ready[0].read_text().strip()
+                self.assertTrue(child.exists())
+                result = subprocess.run([sys.executable, SRC / "generate_jobs_from_json.py", "--abort-running"],
+                                        capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Generated 1 jobs", result.stdout)
+                self.assertEqual(target.wait(timeout=2), 0)
+                self.assertFalse(child.exists())
+                self.assertIsNone(unrelated.poll())
+                self.assertEqual((self.generated / "last_executed_on.kf").read_text(), "0")
+                self.assertFalse((self.generated / "last_attempt.kf").exists())
+            finally:
+                for process in (target, unrelated):
+                    if process.poll() is None:
+                        process.terminate()
+
     def test_invalid_generated_shell_leaves_old_scripts(self):
         processJob("test-job", self.job)
         original = (self.generated / "copy.sh").read_bytes()
@@ -359,8 +510,6 @@ class JobTests(unittest.TestCase):
         processJob("test-job", self.job)
         with subprocess.Popen([sys.executable, ROOT / "run_overdue_backups.py"]) as scheduler:
             try:
-                import time
-
                 deadline = time.monotonic() + 3
                 while not Path("running").exists() and time.monotonic() < deadline:
                     time.sleep(0.02)

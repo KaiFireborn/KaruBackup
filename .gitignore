@@ -8,5 +8,6 @@ manual_scripts/
 old/
 .generation.lock
 .dispatcher.lock
+.generation-request.lock
 .generated-previous/
 __pycache__/
