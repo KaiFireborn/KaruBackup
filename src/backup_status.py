@@ -1,9 +1,13 @@
 import argparse
 import json
 import os
+import select
 import shutil
+import signal
 import sys
+import termios
 import time
+import tty
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -286,25 +290,61 @@ def show_status(watch=False, jobs_dir=None, full=False):
         print('…' if clipped else '')
 
 
+@contextmanager
+def watch_input(enabled):
+    if not enabled or not sys.stdin.isatty():
+        yield None
+        return
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, terminate)
+    try:
+        tty.setcbreak(fd)
+        yield fd
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, previous)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+
+
+def wait_for_quit(fd):
+    if fd is None:
+        time.sleep(2)
+        return False
+    deadline = time.monotonic() + 2
+    while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+        keys = os.read(fd, 128)
+        if not keys or b'q' in keys.lower():
+            return True
+        if time.monotonic() >= deadline:
+            break
+    return False
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Show generated backup jobs and live progress.')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--watch', action='store_true', help='refresh every two seconds')
+    mode.add_argument('--watch', action='store_true', help='refresh every two seconds; press q to quit')
     mode.add_argument('--json', action='store_true', help='print one machine-readable status snapshot')
     parser.add_argument('--jobs-dir', type=Path, default=JOB_DIR, help='directory containing generated jobs')
     parser.add_argument('--full', action='store_true', help='include full destination paths')
     args = parser.parse_args()
     try:
-        while True:
-            if args.watch and sys.stdout.isatty():
-                print('\033[H\033[2J', end='')
-            if args.json:
-                print(json.dumps(collect_status(args.jobs_dir)))
-            else:
-                show_status(watch=args.watch, jobs_dir=args.jobs_dir, full=args.full)
-            sys.stdout.flush()
-            if not args.watch:
-                break
-            time.sleep(2)
+        with watch_input(args.watch) as fd:
+            while True:
+                if args.watch and sys.stdout.isatty():
+                    print('\033[H\033[2J', end='')
+                if args.json:
+                    print(json.dumps(collect_status(args.jobs_dir)))
+                else:
+                    show_status(watch=args.watch, jobs_dir=args.jobs_dir, full=args.full)
+                sys.stdout.flush()
+                if not args.watch or wait_for_quit(fd):
+                    break
     except KeyboardInterrupt:
         pass
