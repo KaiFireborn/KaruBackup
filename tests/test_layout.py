@@ -39,9 +39,11 @@ class LayoutTests(unittest.TestCase):
                             while not all(text in data for text in texts):
                                 self.assertTrue(select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data)
                                 data += os.read(master, 4096)
+                            self.assertNotIn(b'\x1b[2J', data)
+                            return data
                         expect(b'\x1b[1;33mDue (2)\x1b[0m', b'Job', b'> alpha')
                         os.write(master, b'\x1b[B\x1b[C')
-                        expect(b'Recent output')
+                        expect(b'Recent output', b'No output recorded for this job.')
                         os.write(master, b'r\r')
                         expect(b'Run now: beta? Enter to confirm.')
                         # A pasted Enter from the same input batch is not confirmation.
@@ -70,6 +72,7 @@ class LayoutTests(unittest.TestCase):
                         self.assertFalse((jobs / 'alpha/run-output.kf').exists())
                         os.write(master, b'q')
                         self.assertEqual(watch.wait(timeout=2), 0)
+                        expect(b'\x1b[?25h\x1b[?1049l')
                     finally:
                         if watch.poll() is None:
                             watch.terminate()

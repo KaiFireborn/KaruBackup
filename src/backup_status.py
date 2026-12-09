@@ -282,21 +282,27 @@ def status_lines(report, *, terminal, columns, full=False, selected=None):
     return lines, selected_row
 
 
-def print_status_lines(lines, columns=None):
+def format_status_lines(lines, columns=None):
     for segments in lines:
         text = ''.join(segment for segment, _ in segments)
         fitted = fit_line(text, columns) if columns is not None else text
         if not fitted:
-            print()
+            yield ''
             continue
         clipped = fitted != text
         remaining = len(fitted) - int(clipped)
+        parts = []
         for segment, tint in segments:
             if remaining <= 0:
                 break
-            print(color(segment[:remaining], tint), end='')
+            parts.append(color(segment[:remaining], tint))
             remaining -= len(segment)
-        print('…' if clipped else '')
+        yield ''.join(parts) + ('…' if clipped else '')
+
+
+def print_status_lines(lines, columns=None):
+    for line in format_status_lines(lines, columns):
+        print(line)
 
 
 def show_status(watch=False, jobs_dir=None, full=False):
