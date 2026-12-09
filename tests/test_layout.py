@@ -13,6 +13,70 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LayoutTests(unittest.TestCase):
+    def test_watch_arrows_show_selected_job_details(self):
+        with TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            shutil.copytree(ROOT / 'src', checkout / 'src')
+            for script in ('watch_backup_status.sh', 'run_overdue_backups.py'):
+                shutil.copy2(ROOT / script, checkout)
+            jobs = checkout / 'generated'
+            jobs.mkdir()
+            for name in ('alpha', 'beta'):
+                job = jobs / name
+                job.mkdir()
+                for filename, text in {'copy.sh': '#!/bin/sh\necho fixture-output\nexec sleep 60\n', 'destination.kf': '/backup/' + name,
+                                       'last_executed_on.kf': '0', 'exec_every_n_sec.kf': '1'}.items():
+                    (job / filename).write_text(text)
+                (job / 'copy.sh').chmod(0o700)
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen([checkout / 'watch_backup_status.sh'],
+                                      stdin=slave, stdout=slave, stderr=slave) as watch:
+                    try:
+                        def expect(text):
+                            data = b''
+                            deadline = time.monotonic() + 3
+                            while text not in data:
+                                self.assertTrue(select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data)
+                                data += os.read(master, 4096)
+                        expect(b'> alpha')
+                        os.write(master, b'\x1b[B\x1b[C')
+                        expect(b'Recent output')
+                        os.write(master, b'r\r')
+                        expect(b'Run now: beta? Enter to confirm.')
+                        # A pasted Enter from the same input batch is not confirmation.
+                        time.sleep(0.25)
+                        self.assertFalse((jobs / 'beta/active-run.kf').exists())
+                        script = jobs / 'beta/copy.sh'
+                        replacement = script.with_suffix('.new')
+                        shutil.copy2(script, replacement)
+                        replacement.replace(script)
+                        os.write(master, b'\r')
+                        expect(b'could not start or did not complete')
+                        self.assertFalse((jobs / 'beta/run-output.kf').exists())
+                        os.write(master, b'r')
+                        expect(b'Run now: beta? Enter to confirm.')
+                        os.write(master, b'\r')
+                        expect(b'fixture-output')
+                        self.assertTrue((jobs / 'beta/active-run.kf').exists())
+                        os.write(master, b'a')
+                        expect(b'Abort current run: beta? Enter to confirm.')
+                        self.assertFalse(list((jobs / 'beta').glob('.abort-*')))
+                        os.write(master, b'\r')
+                        expect(b'Current run aborted; schedule unchanged.')
+                        self.assertFalse((jobs / 'beta/active-run.kf').exists())
+                        self.assertFalse(list((jobs / 'beta').glob('.abort-*')))
+                        self.assertEqual((jobs / 'beta/last_executed_on.kf').read_text(), '0')
+                        self.assertFalse((jobs / 'alpha/run-output.kf').exists())
+                        os.write(master, b'q')
+                        self.assertEqual(watch.wait(timeout=2), 0)
+                    finally:
+                        if watch.poll() is None:
+                            watch.terminate()
+            finally:
+                os.close(master)
+                os.close(slave)
+
     def test_existing_cron_entry_works_with_code_in_src(self):
         self.assertTrue((ROOT / 'src/run_overdue_backups.py').is_file())
         with TemporaryDirectory() as tmp:

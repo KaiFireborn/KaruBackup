@@ -22,9 +22,15 @@ With `notify-send` and an active desktop session, KaruBackup shows one result pe
 
 Regenerate existing job scripts while backups are idle to pick up this change. Changing generated scripts can reset their last-run markers, so jobs may be due on the next scheduler check.
 
+### Interactive watch
+
+Open `./watch_backup_status.sh` or click the Waybar widget. Use up/down to select a job, right to see details and the latest output, left to go back, and `q` to quit. Press `r` to run the selected idle job or `a` to abort its current run, then Enter to confirm. Aborting leaves future schedules unchanged; quitting the viewer does not abort anything.
+
+The detail view keeps only the last 20 output lines per job, clipped to 400 characters each and refreshed at most once a second during transfers. It shows file names only when the backup tool reports them and does not scan source trees for statistics. Run and abort controls are limited to this checkout’s generated jobs; direct `copy.sh` runs and scheduler processes started before this update cannot be aborted from the viewer.
+
 ### Long backups and interrupted transfers
 
-- Run `python3 src/stop_backups.py` to stop current scheduled runs for this checkout, then run `./start_generate.sh` once they exit. The stop command uses Linux pidfds and `lslocks`; it does not stop manual copies, delete lock files, or disable cron. A scheduled run may restart at the next cron tick.
+- Run `python3 src/stop_backups.py` to abort in-progress scheduled runs for this checkout, then run `./start_generate.sh` once they exit. The command uses Linux pidfds and `lslocks`; it leaves manual copies, lock files, and future schedules unchanged. An aborted job may run again at the next cron tick.
 - Rsync skips unchanged completed files; remote rsync also uses deltas against existing files. The default does not retain partial files, and local rsync keeps its normal whole-file behavior.
 - Restic starts the backup directly and only tries to initialize after restic reports a missing repository (exit 10, supported by restic 0.17.0 and later). Normal snapshots already reuse stored data; an interrupted run is not a completed snapshot. Rerun against the same repository to reuse data restic successfully saved and indexed.
 - Rclone normally skips unchanged files on subsequent syncs. An interrupted file may have to start over. Leave default concurrency in place unless measurements on the actual backend justify changing it. For example, a job precommand can `export RCLONE_TRANSFERS=6` to test more parallel files; that can raise memory use and server load. Compare the same workload before and after. For big files on high-latency SFTP, only consider `RCLONE_SFTP_MULTITHREAD_UPLOAD=true` if the server supports concurrent writes at arbitrary offsets.

@@ -176,7 +176,7 @@ def short_destination(folder, target):
     return target.split(':', 1)[0] if ':' in target and not target.startswith('/') else target.rstrip('/') or '/'
 
 
-def collect_status(jobs_dir):
+def collect_status(jobs_dir, *, include_job_id=False):
     now = int(time.time())
     locks = active_locks()
     jobs = []
@@ -192,6 +192,8 @@ def collect_status(jobs_dir):
             pass
         job = {'name': terminal_text(folder.name), 'destination': '', 'kind': kind,
                'state': 'Unavailable', 'detail': 'missing job metadata', 'percent': None, 'eta': None}
+        if include_job_id:
+            job['id'] = folder.name
         jobs.append(job)
         try:
             target = (folder / 'destination.kf').read_text()
@@ -329,6 +331,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         with watch_input(args.watch) as fd:
+            if fd is not None and sys.stdout.isatty():
+                from backup_watch import watch
+                watch(args.jobs_dir, fd, full=args.full)
+                sys.exit(0)
             while True:
                 if args.watch and sys.stdout.isatty():
                     print('\033[H\033[2J', end='')
@@ -336,8 +342,6 @@ if __name__ == '__main__':
                     print(json.dumps(collect_status(args.jobs_dir)))
                 else:
                     show_status(watch=args.watch, jobs_dir=args.jobs_dir, full=args.full)
-                    if fd is not None and sys.stdout.isatty():
-                        print('q: quit', end='')
                 sys.stdout.flush()
                 if not args.watch or wait_for_quit(fd):
                     break

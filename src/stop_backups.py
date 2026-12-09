@@ -1,4 +1,4 @@
-"""Stop current scheduled copies for this checkout without disabling cron."""
+"""Abort in-progress scheduled backups for this checkout without changing schedules."""
 import json
 import os
 from pathlib import Path
@@ -21,7 +21,7 @@ def lock_holders():
             and lock['path'] == str(ROOT / '.generation.lock')}
 
 
-def stop_current():
+def abort_current():
     pending = {}
     try:
         for pid in lock_holders():
@@ -40,12 +40,12 @@ def stop_current():
                     del pending[fd]
                     continue
                 signal.pidfd_send_signal(fd, signal.SIGTERM)
-                print(f'Asked scheduler {pid} to stop.')
+                print(f'Requested abort of current run (scheduler {pid}).')
             except (FileNotFoundError, ProcessLookupError):
                 os.close(fd)
                 del pending[fd]
         if not pending:
-            print('No scheduled backups running in this checkout.')
+            print('No in-progress scheduled backups to abort in this checkout.')
             return 0
         poll = select.poll()
         for fd in pending:
@@ -54,13 +54,13 @@ def stop_current():
         while pending:
             ready = poll.poll(max(0, int((deadline - time.monotonic()) * 1000)))
             if not ready:
-                print('A scheduler is still stopping; check again before regenerating.', file=sys.stderr)
+                print('An abort is still in progress; check again before regenerating.', file=sys.stderr)
                 return 1
             for fd, _ in ready:
                 poll.unregister(fd)
                 os.close(fd)
                 del pending[fd]
-        print('Scheduled runs stopped. Cron is still enabled.')
+        print('In-progress runs aborted. Future schedules unchanged.')
         return 0
     finally:
         for fd in pending:
@@ -69,6 +69,6 @@ def stop_current():
 
 if __name__ == '__main__':
     try:
-        sys.exit(stop_current())
+        sys.exit(abort_current())
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as error:
-        sys.exit(f'Could not stop scheduled backups: {error}')
+        sys.exit(f'Could not abort scheduled backups: {error}')

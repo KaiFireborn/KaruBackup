@@ -1,9 +1,11 @@
+import fcntl
 import html
 import os
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def notify_result(job, status, elapsed, *, scheduled=False):
@@ -34,6 +36,23 @@ def notify_result(job, status, elapsed, *, scheduled=False):
 
 
 def run_manual(job, script, args):
+    folder = Path(script).resolve().parent
+    with (folder.parent.parent / '.generation.lock').open('a') as generation:
+        try:
+            fcntl.flock(generation, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Jobs are being generated; try again later.', file=sys.stderr)
+            return 1
+        with (folder / 'copy.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print('This backup is already running.', file=sys.stderr)
+                return 1
+            return run_manual_copy(job, script, args)
+
+
+def run_manual_copy(job, script, args):
     started = time.monotonic()
     env = dict(os.environ, KARUBACKUP_SUPERVISED="1")
     with subprocess.Popen(["bash", script, *args], env=env) as copy:

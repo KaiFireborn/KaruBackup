@@ -37,7 +37,7 @@ def parse_progress(line):
     return None
 
 
-def run_copy(command, progress=None, *, env=None):
+def run_copy(command, progress=None, *, env=None, output=None, tick=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
 
@@ -45,6 +45,8 @@ def run_copy(command, progress=None, *, env=None):
         line = raw.decode(errors="replace").strip()
         if not line:
             return
+        if output is not None:
+            output(line)
         update = parse_progress(line)
         if update is not None:
             if progress is not None:
@@ -72,8 +74,11 @@ def run_copy(command, progress=None, *, env=None):
         deadline = None
         pending = {copy.stdout: b"", copy.stderr: b""}
         try:
-            while pending:
-                if copy.poll() is not None:
+            while pending or copy.poll() is None:
+                running = copy.poll() is None
+                if running and tick is not None:
+                    tick()
+                if not running:
                     deadline = deadline or time.monotonic() + 0.2
                     if time.monotonic() >= deadline:
                         break
