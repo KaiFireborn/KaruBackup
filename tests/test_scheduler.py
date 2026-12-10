@@ -73,9 +73,19 @@ class SchedulerTests(unittest.TestCase):
                     # A manually requested short job still cannot share Judgment.
                     gamma = generated / 'gamma'
                     (gamma / 'schedule.json').write_text('{"priority":"short","resources":["judgment"]}')
-                    result = subprocess.run(cmd + ['--run-job=gamma'], cwd=root, env=env,
-                                            timeout=2, capture_output=True)
-                    self.assertEqual(result.returncode, 76)
+                    (gamma / 'MANUAL_ONLY.kf').touch()
+                    with subprocess.Popen(cmd + ['--run-job=gamma'], cwd=root, env=env,
+                                          stdout=subprocess.PIPE, text=True) as manual:
+                        try:
+                            time.sleep(.25)
+                            self.assertIsNone(manual.poll(), 'busy manual request exited instead of waiting')
+                            self.assertFalse((root / 'gamma.started').exists())
+                            (root / 'release').touch()
+                            output, _ = manual.communicate(timeout=8)
+                            self.assertEqual(manual.returncode, 0, output)
+                        finally:
+                            if manual.poll() is None:
+                                manual.terminate()
                 finally:
                     (root / 'release').touch()
                     runner.wait(timeout=8)

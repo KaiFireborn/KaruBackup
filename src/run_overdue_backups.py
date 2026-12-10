@@ -250,6 +250,33 @@ def stop_scheduler(_signum, _frame):
     raise SystemExit(0)
 
 
+def run_requested_job(name, revision, parser):
+    folder = Path(base_dir) / name
+    if folder.parent != Path(base_dir) or folder.name != name or name in ('.', '..'):
+        parser.error('unknown generated job')
+    while True:
+        with open('.generation.lock', 'a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                if folder.is_symlink() or not (folder / 'copy.sh').is_file():
+                    parser.error('unknown generated job')
+                if revision is None:
+                    revision = job_revision(folder)
+                elif job_revision(folder) != revision:
+                    parser.error('job changed; select and confirm it again')
+                try:
+                    result = run_job(str(folder), force=True)
+                except RegenerationWaiting:
+                    pass
+                else:
+                    if result != BUSY:
+                        return result or 0
+        time.sleep(1)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Run overdue backups or one selected job.')
     parser.add_argument('--run-job', help='run the selected generated job now')
@@ -258,15 +285,21 @@ if __name__ == "__main__":
     parser.add_argument('--job-revision', help=argparse.SUPPRESS)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, stop_scheduler)
+    if args.run_job is not None:
+        try:
+            sys.exit(run_requested_job(args.run_job, args.job_revision, parser))
+        except AdmissionError as error:
+            report_admission_error(error)
+            sys.exit(1)
     with open(".generation.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             print("jobs are being generated; skipping this check")
-            if args.run_job is not None or args.due_job is not None:
+            if args.due_job is not None:
                 sys.exit(1)
         else:
-            name = args.run_job if args.run_job is not None else args.due_job
+            name = args.due_job
             if name is not None:
                 folder = Path(base_dir) / name
                 if (folder.parent != Path(base_dir) or folder.name != name or folder.is_symlink()
@@ -275,7 +308,7 @@ if __name__ == "__main__":
                 if args.job_revision is not None and job_revision(folder) != args.job_revision:
                     parser.error('job changed; select and confirm it again')
                 try:
-                    sys.exit(run_job(str(folder), force=args.run_job is not None, ready_fd=args.ready_fd) or 0)
+                    sys.exit(run_job(str(folder), ready_fd=args.ready_fd) or 0)
                 except RegenerationWaiting:
                     sys.exit('Job regeneration is waiting; no copy was started.')
                 except AdmissionError as error:

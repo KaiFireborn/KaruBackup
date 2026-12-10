@@ -94,9 +94,16 @@ def watch_loop(jobs_dir, fd, *, full):
         selected = names.index(selected_name) if selected_name in names else 0
         for name, launch in list(launches.items()):
             if (status := launch.poll()) is not None:
-                if status and status != 130:
+                if status == 75:
+                    message = f'{terminal_text(name)}: skipped; required drive is not mounted.'
+                elif status and status != 130:
                     message = f'{terminal_text(name)}: could not start or did not complete; see details.'
                 del launches[name]
+        waiting = [job['name'] for job in jobs if job['id'] in launches and job['state'] != 'Running']
+        if waiting and pending is None and (not message or message.startswith('Queued: ') or message.startswith('Requested run: ')):
+            message = 'Queued: ' + ', '.join(waiting)
+        elif not waiting and message.startswith('Queued: '):
+            message = ''
         output, capture_active = [], False
         if details and names:
             folder = jobs_dir / names[selected]
@@ -137,7 +144,9 @@ def watch_loop(jobs_dir, fd, *, full):
                 token = active_token(folder) if key == b'a' and not folder.is_symlink() else None
                 if not controls or folder.is_symlink():
                     message = 'Actions are available only for this checkout’s generated jobs.'
-                elif key == b'r' and (job['state'] == 'Running' or name in launches):
+                elif key == b'r' and name in launches and job['state'] != 'Running':
+                    message = 'This job is already queued.'
+                elif key == b'r' and job['state'] == 'Running':
                     message = 'This job is already running.'
                 elif key == b'a' and (job['state'] != 'Running' or token is None):
                     message = 'No controllable run for this job.'
