@@ -135,6 +135,16 @@ class StatusTests(unittest.TestCase):
             script.write_text('#!/bin/bash\n# restic_basic\nRESTIC_PROGRESS_FPS=1 restic --json backup /source\n')
             self.assertEqual(status.running_detail(folder, 160), 'no progress sample yet')
 
+    def test_full_transfer_is_not_job_completion(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            sample = folder / 'progress.kf'
+            sample.write_text(f'[{os.getpid()}, 100, 100, "0s"]')
+            os.utime(sample, (110, 110))
+            detail, percent, eta = status.running_progress(folder, 111)
+            self.assertIn('transfer at 100%, job still running', detail)
+            self.assertEqual((percent, eta), (None, None))
+
     def test_old_sample_does_not_show_an_eta(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

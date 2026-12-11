@@ -157,6 +157,11 @@ def running_progress(folder, now):
         if not isinstance(percent, int) or not 0 <= percent <= 100:
             return detail + ' · progress unavailable', None, None
         age = max(0, now - updated)
+        if percent == 100:
+            detail += ' · transfer at 100%, job still running'
+            if age > STALE_AFTER:
+                detail += f' · last progress {elapsed(age)} ago'
+            return detail, None, None
         if age > STALE_AFTER:
             return detail + f' · last progress {elapsed(age)} ago', percent, None
         if isinstance(eta, int):
