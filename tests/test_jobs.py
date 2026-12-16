@@ -98,6 +98,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(len(notices), 1, notices)
         self.assertIn("Backup failed test-job", notices[0])
         self.assertIn("Exit 9", notices[0])
+        self.assertIn("-u normal --", notices[0])
 
     def test_manual_exec_failure_still_notifies(self):
         self.captureNotices()

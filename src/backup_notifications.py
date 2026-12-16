@@ -16,7 +16,7 @@ def notify_result(job, status, elapsed, *, scheduled=False):
         minutes, seconds = divmod(int(elapsed), 60)
         detail = f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
     else:
-        title, urgency = "Backup failed", "critical"
+        title, urgency = "Backup failed", "normal"
         detail = f"Exit {status}" if status is not None else "Job could not complete"
         if scheduled:
             detail += ". See monitor_log.sh."
