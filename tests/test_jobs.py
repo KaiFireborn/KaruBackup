@@ -506,6 +506,38 @@ class JobTests(unittest.TestCase):
         self.assertTrue(Path("copied").exists())
         self.assertGreater(int((self.generated / "last_executed_on.kf").read_text()), 0)
 
+    def test_shutdown_signal_stops_backup_without_marking_an_attempt(self):
+        monitor = self.root / 'bin/gdbus'
+        monitor.write_text('''#!/bin/sh
+while [ ! -e running ]; do sleep .02; done
+echo 'org.freedesktop.login1.Manager.PrepareForShutdown (true,)'
+''')
+        monitor.chmod(0o700)
+        self.job['style'] = {'mode': 'custom', 'main_command': 'touch running; sleep 30; touch finished'}
+        processJob('test-job', self.job)
+        result = subprocess.run([sys.executable, ROOT / 'run_overdue_backups.py'], timeout=5, check=False)
+        self.assertEqual(result.returncode, 77)
+        self.assertTrue(Path('running').exists())
+        self.assertFalse(Path('finished').exists())
+        self.assertFalse((self.generated / 'last_attempt.kf').exists())
+        self.assertEqual((self.generated / 'last_executed_on.kf').read_text(), '0')
+
+    def test_shutdown_signal_also_stops_direct_copy(self):
+        monitor = self.root / 'bin/gdbus'
+        monitor.write_text('''#!/bin/sh
+while [ ! -e running ]; do sleep .02; done
+echo 'org.freedesktop.login1.Manager.PrepareForShutdown (true,)'
+''')
+        monitor.chmod(0o700)
+        self.captureNotices()
+        self.job['style'] = {'mode': 'custom', 'main_command': 'touch running; sleep 30; touch finished'}
+        processJob('test-job', self.job)
+        result = subprocess.run([self.generated / 'copy.sh'], timeout=5, check=False)
+        self.assertEqual(result.returncode, 143)
+        self.assertTrue(Path('running').exists())
+        self.assertFalse(Path('finished').exists())
+        self.assertFalse((self.root / 'notices').exists())
+
     def test_scheduler_stop_leaves_running_job_due(self):
         self.job["style"] = {"mode": "custom", "main_command": "touch running; sleep 30"}
         processJob("test-job", self.job)

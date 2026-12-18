@@ -15,6 +15,7 @@ from backup_log import record_run, run_copy
 from backup_notifications import notify, notify_result
 from backup_run_control import RunAborted, RunControl, job_revision
 from backup_schedule import BUSY, PRIORITIES, job_schedule, parallel_limit, take_lock, worker_slot
+from backup_shutdown import SHUTDOWN, watch_shutdown
 from backup_status import copy_mode, elapsed, live_progress
 # run overdue jobs from cron or a timer
 
@@ -92,10 +93,15 @@ def copy_job(folder, *, force=False):
         env = dict(os.environ, KARUBACKUP_SUPERVISED="1")
         control = RunControl(folder)
         try:
-            with live_progress(folder) as update, control.publish():
+            with watch_shutdown() as check_shutdown, live_progress(folder) as update, control.publish():
+                def tick():
+                    check_shutdown()
+                    control.tick()
+
+                check_shutdown()
                 try:
                     status, errors, files = run_copy([os.path.join(folder, "copy.sh")], progress=update,
-                                                    env=env, output=control.output, tick=control.tick,
+                                                    env=env, output=control.output, tick=tick,
                                                     kind=copy_mode(Path(folder)), start_guard=admit_copy())
                 finally:
                     control.flush()
@@ -127,7 +133,7 @@ def copy_job(folder, *, force=False):
                 print(line, file=sys.stderr)
             print(f"\tBackup failed (exit {status}); see monitor_log.sh", flush=True)
             notify_result(os.path.basename(folder), status, time.monotonic() - started, scheduled=True)
-            return 1 if status == BUSY else status if status > 0 else 128 - status
+            return 1 if status in (BUSY, SHUTDOWN) else status if status > 0 else 128 - status
         try:
             subprocess.run([os.path.join(folder, "remember_current_timestamp.sh")], check=True)
         except (OSError, subprocess.CalledProcessError) as e:
@@ -218,6 +224,8 @@ def run_overdue():
                     if status is None:
                         continue
                     del workers[worker]
+                    if status == SHUTDOWN:
+                        return
                     if status == BUSY:
                         deferred.append(job)
                     else:

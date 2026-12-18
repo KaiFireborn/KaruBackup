@@ -37,6 +37,18 @@ def parse_progress(line):
     return None
 
 
+def stop_copy(copy):
+    try:
+        os.killpg(copy.pid, signal.SIGTERM)
+        copy.wait(timeout=2)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    try:
+        os.killpg(copy.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def run_copy(command, progress=None, *, env=None, output=None, tick=None, kind=None, start_guard=None):
     errors = deque(maxlen=ERROR_LINES)
     files = set()
@@ -103,17 +115,7 @@ def run_copy(command, progress=None, *, env=None, output=None, tick=None, kind=N
         return copy.wait(), list(errors), sorted(files)
     except BaseException:
         if copy is not None:
-            try:
-                os.killpg(copy.pid, signal.SIGTERM)
-                copy.wait(timeout=2)
-            except ProcessLookupError:
-                pass
-            except subprocess.TimeoutExpired:
-                pass
-            try:
-                os.killpg(copy.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            stop_copy(copy)
         raise
     finally:
         if copy is not None:

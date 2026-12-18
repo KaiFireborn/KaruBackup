@@ -7,7 +7,9 @@ import sys
 import time
 from pathlib import Path
 
+from backup_log import stop_copy
 from backup_schedule import worker_slot
+from backup_shutdown import SHUTDOWN, ShutdownRequested, watch_shutdown
 
 
 def notify_result(job, status, elapsed, *, scheduled=False):
@@ -65,13 +67,32 @@ def run_manual(job, script, args):
 def run_manual_copy(job, script, args):
     started = time.monotonic()
     env = dict(os.environ, KARUBACKUP_SUPERVISED="1")
-    with subprocess.Popen(["bash", script, *args], env=env) as copy:
-        def forward(signum, _frame):
-            copy.send_signal(signum)
+    try:
+        with watch_shutdown() as check_shutdown, subprocess.Popen(
+            ["bash", script, *args], env=env, process_group=0,
+        ) as copy:
+            def forward(signum, _frame):
+                raise ShutdownRequested(128 + signum)
 
-        for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-            signal.signal(signum, forward)
-        status = copy.wait()
+            handlers = {}
+            try:
+                for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                    handlers[signum] = signal.signal(signum, forward)
+                while True:
+                    check_shutdown()
+                    try:
+                        status = copy.wait(timeout=0.2)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+            except BaseException:
+                stop_copy(copy)
+                raise
+            finally:
+                for signum, handler in handlers.items():
+                    signal.signal(signum, handler)
+    except ShutdownRequested as event:
+        return 143 if event.code == SHUTDOWN else event.code
 
     if status < 0:
         status = 128 - status
