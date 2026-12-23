@@ -244,7 +244,7 @@ class JobTests(unittest.TestCase):
         notices = (self.root / "notices").read_text()
         self.assertIn('Backup skipped', notices)
         self.assertIn('is not connected', notices)
-        self.assertIn('-u normal', notices)
+        self.assertIn('-u low -t 2500 -e', notices)
         self.assertNotIn('Backup failed', notices)
         self.runOverdue()
         self.assertEqual((self.root / "notices").read_text(), notices)

@@ -34,7 +34,8 @@ def notify_missing_mount(generated, errors):
         except (OSError, ValueError):
             return
         label = Path(mount).name or mount
-        notify('Backup skipped', html.escape(f'{label} is not connected or mounted.', quote=False), 'normal')
+        notify('Backup skipped', html.escape(f'{label} is not connected or mounted.', quote=False),
+               'low', expires_ms=2500, transient=True)
         return
 
 
@@ -70,12 +71,17 @@ def notify_result(job, status, elapsed, *, scheduled=False, errors=()):
     notify(title, body, urgency)
 
 
-def notify(title, body, urgency):
+def notify(title, body, urgency, *, expires_ms=None, transient=False):
     env = os.environ.copy()
     env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
+    command = ["notify-send", "-a", "KaruBackup", "-u", urgency]
+    if expires_ms is not None:
+        command.extend(["-t", str(expires_ms)])
+    if transient:
+        command.append("-e")
     try:
         subprocess.run(
-            ["notify-send", "-a", "KaruBackup", "-u", urgency, "--", title, body],
+            command + ["--", title, body],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             check=False, timeout=5,
         )

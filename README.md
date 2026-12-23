@@ -18,7 +18,7 @@ generated - the folder with generated job scripts and timestamp files. Do not al
 
 ### Desktop notifications
 
-With `notify-send` and an active desktop session, success, failure and missing-drive notices use normal urgency and follow the desktop's usual timeout. Success shows elapsed time; a scheduled failure shows a short reason when recognized and points to `./monitor_log.sh`. Direct script failures point to terminal output. An absent required drive is a skip, not a failure. Scheduled runs and Run now show at most one skip notice per missing mount every six hours, without delaying the next retry.
+With `notify-send` and an active desktop session, success and failure notices use normal urgency and follow the desktop's usual timeout. Success shows elapsed time; a scheduled failure shows a short reason when recognized and points to `./monitor_log.sh`. Direct script failures point to terminal output. An absent required drive is a skip, not a failure. Its notice requests a 2.5-second timeout and is transient, so supporting desktops don't keep it in history. Scheduled runs and Run now show at most one skip notice per missing mount every six hours, without delaying the next retry.
 
 ### Regenerating while backups are running
 
