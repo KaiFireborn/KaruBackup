@@ -15,6 +15,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LayoutTests(unittest.TestCase):
+    def test_generator_help_does_not_require_a_virtualenv(self):
+        with TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            shutil.copy2(ROOT / 'start_generate.sh', checkout)
+            shutil.copytree(ROOT / 'src', checkout / 'src')
+            result = subprocess.run(['bash', checkout / 'start_generate.sh', '--help'],
+                                    capture_output=True, text=True, check=True)
+            self.assertIn('--abort-running', result.stdout)
+            self.assertEqual(result.stderr, '')
+
     def test_watch_arrows_show_selected_job_details(self):
         with TemporaryDirectory() as tmp:
             checkout = Path(tmp)
