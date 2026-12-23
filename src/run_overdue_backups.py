@@ -12,7 +12,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from backup_log import record_run, run_copy
-from backup_notifications import notify, notify_result
+from backup_notifications import notify, notify_missing_mount, notify_result
 from backup_run_control import RunAborted, RunControl, job_revision
 from backup_schedule import BUSY, PRIORITIES, job_schedule, parallel_limit, take_lock, worker_slot
 from backup_shutdown import SHUTDOWN, watch_shutdown
@@ -123,6 +123,7 @@ def copy_job(folder, *, force=False):
                 print(line, file=sys.stderr)
             print("\tSkipping: Required drive is not mounted.")
             save_history(folder, 75, [], [], started, 'skipped')
+            notify_missing_mount(Path(folder).parent, errors)
             return 75
         mark_attempt()
         if status:

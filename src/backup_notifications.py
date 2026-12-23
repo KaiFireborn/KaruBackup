@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import html
 import os
 import signal
@@ -10,6 +11,31 @@ from pathlib import Path
 from backup_log import stop_copy
 from backup_schedule import worker_slot
 from backup_shutdown import SHUTDOWN, ShutdownRequested, watch_shutdown
+
+
+def notify_missing_mount(generated, errors):
+    for line in errors:
+        role, separator, mount = line.partition(' is not mounted: ')
+        if not separator or role not in ('source', 'destination') or not mount.startswith('/'):
+            continue
+        key = hashlib.sha256(os.fsencode(mount)).hexdigest()
+        marker = generated / f'.mount-notice-{key}'
+        try:
+            with marker.open('a+') as stamp:
+                fcntl.flock(stamp, fcntl.LOCK_EX)
+                stamp.seek(0)
+                last = stamp.read().strip()
+                now = time.time()
+                if last and 0 <= now - float(last) < 6 * 3600:
+                    return
+                stamp.seek(0)
+                stamp.truncate()
+                stamp.write(str(now))
+        except (OSError, ValueError):
+            return
+        label = Path(mount).name or mount
+        notify('Backup skipped', html.escape(f'{label} is not connected or mounted.', quote=False), 'normal')
+        return
 
 
 def notify_result(job, status, elapsed, *, scheduled=False, errors=()):
