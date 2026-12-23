@@ -16,6 +16,24 @@ status = importlib.import_module('backup_status')
 
 
 class StatusTests(unittest.TestCase):
+    def test_reset_marker_recovers_success_for_matching_destination(self):
+        from backup_log import record_run
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'generated/job'
+            folder.mkdir(parents=True)
+            for name, value in {'copy.sh': '', 'destination.kf': '/backup/',
+                                'exec_every_n_sec.kf': '3600', 'last_executed_on.kf': '0'}.items():
+                (folder / name).write_text(value)
+            with patch('backup_log.HISTORY', root / 'history.sqlite3'):
+                record_run(folder, 0, [], [])
+                report = status.collect_status(folder.parent)
+                job = report['jobs'][0]
+                self.assertEqual(job['state'], 'Due')
+                self.assertTrue(job['last_success'].startswith('Today '), job)
+                (folder / 'destination.kf').write_text('/different/')
+                self.assertEqual(status.collect_status(folder.parent)['jobs'][0]['last_success'], 'Never')
+
     def test_malformed_metadata_does_not_hide_other_jobs(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

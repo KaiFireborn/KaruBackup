@@ -26,7 +26,9 @@ def draw(report, selected, details, message, output, full, capture_active, size)
     if details and jobs:
         job = jobs[selected]
         lines = [[(job['name'], '1;36'), (f" · {job['state']}", COLORS[job['state']])],
-                 [(job['destination'], 2)], [(job['detail'], 0)], [('Recent output:', '1;36')]]
+                 [(job['destination'], 2)],
+                 [('Last OK: ' + job.get('last_success', 'Unknown'), 0)],
+                 [(job['detail'], 0)], [('Recent output:', '1;36')]]
         if not output:
             if job['state'] == 'Running' and not capture_active:
                 output = ['Output capture is not active for this run (older scheduler or direct copy).',

@@ -160,6 +160,18 @@ def record_run(folder, status, errors, files, *, duration=None, outcome=None):
         prune_runs(db, now)
 
 
+def latest_successes(checkout):
+    path = (checkout / HISTORY).resolve()
+    if not path.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.1)) as db:
+            return {(job, destination): finished for job, destination, finished in db.execute(
+                'SELECT job, destination, MAX(finished) FROM runs WHERE status = 0 GROUP BY job, destination')}
+    except sqlite3.Error:
+        return {}
+
+
 def show_report():
     if not HISTORY.is_file():
         print("no backup runs recorded yet")

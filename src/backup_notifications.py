@@ -12,7 +12,7 @@ from backup_schedule import worker_slot
 from backup_shutdown import SHUTDOWN, ShutdownRequested, watch_shutdown
 
 
-def notify_result(job, status, elapsed, *, scheduled=False):
+def notify_result(job, status, elapsed, *, scheduled=False, errors=()):
     if status == 0:
         title, urgency = "Backup succeeded", "normal"
         minutes, seconds = divmod(int(elapsed), 60)
@@ -20,6 +20,20 @@ def notify_result(job, status, elapsed, *, scheduled=False):
     else:
         title, urgency = "Backup failed", "normal"
         detail = f"Exit {status}" if status is not None else "Job could not complete"
+        messages = '\n'.join(errors).lower()
+        for text, reason in (
+            ('could not check destination mount', 'Could not check destination mount'),
+            ('could not check source mount', 'Could not check source mount'),
+            ('no space left', 'Destination or local disk out of space'),
+            ('permission denied', 'Permission denied'),
+            ('host key', 'SSH host key check failed'),
+            ('ssh_fx_bad_message', 'SFTP server rejected an operation (Bad message)'),
+            ('connection refused', 'Connection refused'),
+            ('timed out', 'Connection timed out'),
+        ):
+            if text in messages:
+                detail = reason
+                break
         if scheduled:
             detail += ". See monitor_log.sh."
         else:

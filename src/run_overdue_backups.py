@@ -132,7 +132,7 @@ def copy_job(folder, *, force=False):
             for line in errors:
                 print(line, file=sys.stderr)
             print(f"\tBackup failed (exit {status}); see monitor_log.sh", flush=True)
-            notify_result(os.path.basename(folder), status, time.monotonic() - started, scheduled=True)
+            notify_result(os.path.basename(folder), status, time.monotonic() - started, scheduled=True, errors=errors)
             return 1 if status in (BUSY, SHUTDOWN) else status if status > 0 else 128 - status
         try:
             subprocess.run([os.path.join(folder, "remember_current_timestamp.sh")], check=True)

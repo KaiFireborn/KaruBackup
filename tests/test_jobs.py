@@ -247,6 +247,7 @@ class JobTests(unittest.TestCase):
         self.assertTrue((self.root / "copied").exists())
 
     def test_mount_check_error_is_a_failed_attempt(self):
+        self.captureNotices()
         mountpoint = self.root / "bin" / "mountpoint"
         mountpoint.write_text('#!/bin/sh\necho "permission denied" >&2\nexit 1\n')
         mountpoint.chmod(0o700)
@@ -255,6 +256,7 @@ class JobTests(unittest.TestCase):
         processJob("test-job", self.job)
         result = self.runOverdue()
         self.assertIn("permission denied", result.stderr)
+        self.assertIn("Could not check destination mount", (self.root / 'notices').read_text())
         self.assertFalse((self.root / "copied").exists())
         self.assertTrue((self.generated / "last_attempt.kf").exists())
 

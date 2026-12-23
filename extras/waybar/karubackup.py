@@ -95,7 +95,10 @@ def status_lines(jobs, *, limit, show_idle_jobs=True):
     lines = []
     for job in listed:
         progress = f" {job['percent']}%" if job['percent'] is not None else ''
-        lines.append(f"{job['name']} — {job['state']}{progress} · {job['detail']}")
+        summary = [f"{job['name']} — {job['state']}{progress}", job['detail']]
+        if job.get('last_success'):
+            summary.append('Last OK: ' + job['last_success'])
+        lines.append(' · '.join(filter(None, summary)))
     if len(running) > limit:
         lines.append(f'+{len(running) - limit} more running')
     counts = Counter(job['state'] for job in jobs if job['state'] != 'Running')

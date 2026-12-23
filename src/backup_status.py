@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from unicodedata import combining, east_asian_width
 
-from backup_log import terminal_text
+from backup_log import latest_successes, terminal_text
 
 JOB_DIR = Path('generated')
 COLORS = {'Running': 36, 'Due': 33, 'Retry later': 31, 'Scheduled': 32, 'Manual': 35, 'Unavailable': 31}
@@ -191,10 +191,21 @@ def short_destination(folder, target):
     return target.split(':', 1)[0] if ':' in target and not target.startswith('/') else target.rstrip('/') or '/'
 
 
+def success_label(timestamp, now):
+    if not timestamp:
+        return 'Never'
+    completed = datetime.fromtimestamp(timestamp)
+    days = (datetime.fromtimestamp(now).date() - completed.date()).days
+    if days in (0, 1):
+        return completed.strftime(('Today' if days == 0 else 'Yesterday') + ' %H:%M')
+    return completed.strftime('%b %d %H:%M')
+
+
 def collect_status(jobs_dir, *, include_job_id=False):
     now = int(time.time())
     locks = active_locks()
     jobs = []
+    history = latest_successes(jobs_dir.parent)
     for folder in sorted(jobs_dir.glob('*')):
         if not (folder / 'copy.sh').is_file():
             continue
@@ -210,7 +221,8 @@ def collect_status(jobs_dir, *, include_job_id=False):
             success = int((folder / 'last_executed_on.kf').read_text())
             candidate = folder / 'last_attempt.kf'
             attempt = int(candidate.read_text()) if candidate.exists() else 0
-            detail = 'last success ' + (datetime.fromtimestamp(success).strftime('%b %d %H:%M') if success else 'never')
+            last_success = success_label(max(success, history.get((folder.name, target), 0)), now)
+            detail = ''
             due = max(attempt, success) + interval
             next_run = datetime.fromtimestamp(due).strftime('%b %d %H:%M') if due > now else ''
             short_target = short_destination(folder, target)
@@ -225,9 +237,10 @@ def collect_status(jobs_dir, *, include_job_id=False):
             state = 'Due'
         else:
             state = 'Retry later' if attempt > success else 'Scheduled'
-            detail += ' · next ' + next_run
+            detail = 'Next ' + next_run
         job.update(destination=terminal_text(target), target=terminal_text(short_target),
-                   state=state, detail=detail, due=due if state in ('Due', 'Scheduled', 'Retry later') else None)
+                   state=state, detail=detail, last_success=last_success,
+                   due=due if state in ('Due', 'Scheduled', 'Retry later') else None)
     order = {state: index for index, state in enumerate(COLORS)}
     jobs.sort(key=lambda job: (order[job['state']], job.get('due') or 0, job['name'].casefold()))
     return {'updated': now, 'jobs': jobs}
@@ -250,12 +263,14 @@ def status_lines(report, *, terminal, columns, full=False, selected=None):
         target_width = min(16, target_width)
     progress_width = 15 if not terminal or columns >= 100 else 4
     show_target = not terminal or columns >= 75
+    success_width = max(7, max((len(job.get('last_success', '')) for job in report['jobs']), default=0))
     if not any(groups.values()):
         lines.append([('no generated jobs', 2)])
     else:
         target_header = pad_column('Destination', target_width) + '  ' if show_target else ''
         lines.append([('  ' + pad_column('Job', name_width) + '  ' + pad_column('Kind', kind_width)
-                       + '  ' + target_header + pad_column('Progress' if progress_width > 4 else '%', progress_width) + '  Details', 2)])
+                       + '  ' + pad_column('Last OK', success_width) + '  ' + target_header
+                       + pad_column('Progress' if progress_width > 4 else '%', progress_width) + '  Details', 2)])
     for state, jobs in groups.items():
         if jobs:
             title = f'{state} ({len(jobs)})'
@@ -280,6 +295,7 @@ def status_lines(report, *, terminal, columns, full=False, selected=None):
                     prefix = '> '
                 lines.append([(prefix + pad_column(name, name_width) + '  ', 0),
                               (pad_column(job['kind'], kind_width) + '  ', 2),
+                              (pad_column(job.get('last_success', ''), success_width) + '  ', 0),
                               (pad_column(destination, target_width) + '  ' if show_target else '', 0),
                               (pad_column(progress, progress_width), 36 if progress else 0),
                               ('  ' + detail, 0)])
