@@ -34,6 +34,8 @@ The main view uses the same colored groups, columns, and progress bars as the on
 
 ### Long backups and interrupted transfers
 
+- For a local-source rclone mirror on a backend with a filename limit, opt in with `style.max_component_bytes` (for example, 143 for the tested standard/base32 crypt setup). A preflight lists the source using the job's filters and excludes over-limit files and directory trees from both sync and verification. Existing remote copies of these excluded entries are preserved. `generated/<job>/skipped-long-names.log` lists the omissions from the latest preflight. The mirror covers only the included paths; keep a snapshot job for full coverage. The extra listing has a cost, so this is off by default.
+
 - `python3 src/backup_advisor.py` shows recent measured outcomes, last successful duration, and median. Its priority tips are advisory only; it never edits configuration. Older runs do not have measured durations.
 - To opt into parallel scheduling, set `"scheduler": {"max_parallel": 2}` in `jobs.jsonc`. Each job can have `"schedule": {"priority": "short", "resources": ["usb", "judgment"]}`. Give competing jobs the same resource name, including aliases for a shared backend. Untagged jobs and jobs with custom commands or hooks run alone. One slot is reserved for `short` jobs, and only one `bulk` job runs at a time. Overlapping writes and write/read paths are blocked for recognizable endpoints; use shared tags for aliases the scheduler cannot identify. Regenerate after editing. Existing configs default to one slot.
 

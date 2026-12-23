@@ -135,7 +135,18 @@ def processJob(title, job, output="generated"):
     def processStyle(style):
         if style["mode"] not in ACCEPTED_STYLE_MODES:
             warn(f"No style {style['mode']} found.", abort=True)
+        if "max_component_bytes" in style:
+            limit = style["max_component_bytes"]
+            if style["mode"] not in ("rclone_basic", "rclone_remote") or type(limit) is not int or limit < 1:
+                raise ValueError("max_component_bytes must be a positive integer for an rclone mirror")
         return style
+
+    def rcloneCommand(style, report='""'):
+        limit = style.get('max_component_bytes')
+        if limit is None:
+            return 'rclone'
+        helper = fixPath(str(Path(__file__).resolve().with_name('rclone_name_guard.py')))
+        return f'python3 {helper} {limit} "$SOURCE_DIR" "$EXCLUDE_FILE" "$EXCLUDE_FILE_INFERRED" {report}'
 
     def processCategory(category):
         return category
@@ -203,6 +214,10 @@ if ! grep -q '^! ' <<< "$changes" && grep -Eq '^NOTICE: Failed to check: [0-9]+ 
     exit 1
 fi
 exit 2'''
+                if style.get('max_component_bytes'):
+                    check_command = check_command.replace('rclone check ', f'{rcloneCommand(style)} check ')
+                    check_command = '\n'.join(line for line in check_command.split('\n')
+                                               if not line.lstrip().startswith('--exclude-from'))
             else:
                 check_command = 'echo "no check for custom jobs" >&2; exit 2'
             with (Path(__file__).resolve().parent / "templates/verify.sh").open() as infile:
@@ -261,7 +276,14 @@ fi
 rsync -a{remote_options} --delete --info=progress2 --out-format='%n%L' --stats --exclude-from="$EXCLUDE_FILE" --exclude-from="$EXCLUDE_FILE_INFERRED" "$SOURCE_DIR" "$DEST_DIR"
 """
         elif style_data["mode"] in ("rclone_basic", "rclone_remote"):
-            return """rclone sync "$SOURCE_DIR" "$DEST_DIR" --links --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level NOTICE --stats 5s --stats-file-name-length 0 --stats-log-level NOTICE"""
+            command = '''rclone sync "$SOURCE_DIR" "$DEST_DIR" --links --exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" --log-level NOTICE --stats 5s --stats-file-name-length 0 --stats-log-level NOTICE'''
+            if style_data.get('max_component_bytes'):
+                if ':' in source_dir.split('/', 1)[0]:
+                    raise ValueError('max_component_bytes requires a local rclone source')
+                launcher = rcloneCommand(style_data, '"$SCRIPT_DIR/skipped-long-names.log"')
+                command = command.replace('rclone sync ', f'{launcher} sync ', 1)
+                command = command.replace('--exclude-from "$EXCLUDE_FILE" --exclude-from "$EXCLUDE_FILE_INFERRED" ', '')
+            return command
         elif style_data["mode"] == "restic_basic":
             if not source_dir.startswith("/"):
                 warn("restic_basic needs an absolute local source path", abort=True)

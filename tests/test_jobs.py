@@ -730,6 +730,31 @@ echo 'org.freedesktop.login1.Manager.PrepareForShutdown (true,)'
         self.assertIn("Transferring:", output)
         self.assertIn("Succeeded in", output)
 
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_rclone_name_limit_skips_and_preserves_oversized_paths(self):
+        self.job['style'] = {'mode': 'rclone_basic', 'max_component_bytes': 143}
+        oversized = 'é' * 72 + '[x]'
+        (self.source / oversized).write_text('new contents')
+        (self.source / ('d' * 144)).mkdir()
+        (self.source / ('d' * 144) / 'child').write_text('excluded subtree')
+        long_link = 'l' * 136
+        (self.source / long_link).symlink_to('notes')
+        self.destination.mkdir(parents=True)
+        (self.destination / oversized).write_text('old contents')
+        (self.destination / ('d' * 144)).mkdir()
+        (self.destination / ('d' * 144) / 'older').write_text('preserve')
+        processJob('test-job', self.job)
+        with patch.dict(os.environ, {'RCLONE_DELETE_EXCLUDED': 'true'}):
+            self.runOverdue()
+        self.assertEqual((self.destination / oversized).read_text(), 'old contents')
+        self.assertEqual((self.destination / 'notes').read_text(), 'backup me')
+        self.assertEqual((self.destination / ('d' * 144) / 'older').read_text(), 'preserve')
+        self.assertFalse((self.destination / ('d' * 144) / 'child').exists())
+        self.assertFalse((self.destination / long_link).is_symlink())
+        skipped = [json.loads(line) for line in (self.generated / 'skipped-long-names.log').read_text().splitlines()]
+        self.assertCountEqual(skipped, [oversized, 'd' * 144 + '/', long_link + '.rclonelink'])
+        self.assertEqual(self.verifyJob().returncode, 0)
+
     @unittest.skipUnless(shutil.which("rsync"), "requires rsync")
     def test_rsync_remote_accepts_an_ssh_destination(self):
         self.job["style"] = {"mode": "rsync_remote"}

@@ -87,6 +87,11 @@
                 ],
                 "description": "rsync_basic for local copies, rsync_remote for SSH, either rclone mode for rclone remotes, restic_basic for snapshots."
               },
+              "max_component_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional local-source rclone mirror limit in bytes per filename or directory component. Over-limit paths are excluded and logged."
+              },
               "main_command": {
                 "type": "string",
                 "description": "Custom command formatting template string."
